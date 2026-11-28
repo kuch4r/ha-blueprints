@@ -176,7 +176,7 @@ action:
               value_template: >-
                 {% set cur = states(repeat.item) | float(-1) %}
                 {% set tgt = target_brightness | float %}
-                {{ states(repeat.item) not in ['unavailable', 'unknown'] and cur != tgt
+                {{ states(repeat.item) != 'unavailable' and cur != tgt
                    and ((cur - tgt) | abs >= min_step | float
                         or tgt in [night_brightness | float, day_brightness | float]) }}
           then:
