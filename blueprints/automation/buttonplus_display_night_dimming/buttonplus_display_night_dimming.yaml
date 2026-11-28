@@ -1,0 +1,125 @@
+blueprint:
+  name: Button+ v2 - Display night dimming
+  description: |
+    # Button+ v2 - Display night dimming
+
+    Dims the Button+ v2 displays at night and restores brightness in the morning,
+    so the display doesn't light up the room while you sleep.
+
+    Select the Button+ brightness `number` entities (from the
+    [Button+ integration](https://github.com/koenhendriks/ha-button-plus), e.g.
+    `number.<device>_brightness_large_display` and
+    `number.<device>_brightness_mini_display`).
+
+    Night is either a fixed time window or the period the sun is below the horizon.
+    The correct brightness is also re-applied on Home Assistant start and when a
+    display comes back online (e.g. after a reboot or firmware update).
+  source_url: https://raw.githubusercontent.com/kuch4r/ha-blueprints/main/blueprints/automation/buttonplus_display_night_dimming/buttonplus_display_night_dimming.yaml
+  domain: automation
+  homeassistant:
+    min_version: 2024.10.0
+  input:
+    displays:
+      name: Display brightness entities
+      description: Button+ brightness number entities (large display and/or mini displays).
+      selector:
+        entity:
+          domain: number
+          multiple: true
+    day_brightness:
+      name: Day brightness
+      default: 80
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    night_brightness:
+      name: Night brightness
+      description: Use 0 to switch the display backlight off at night.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 100
+          unit_of_measurement: "%"
+    night_mode:
+      name: Night is defined by
+      default: time
+      selector:
+        select:
+          options:
+            - label: Fixed times
+              value: time
+            - label: Sun (sunset to sunrise)
+              value: sun
+    night_start:
+      name: Night start
+      description: Used when "Fixed times" is selected.
+      default: "22:00:00"
+      selector:
+        time: {}
+    night_end:
+      name: Night end
+      description: Used when "Fixed times" is selected.
+      default: "07:00:00"
+      selector:
+        time: {}
+
+mode: queued
+max: 5
+
+variables:
+  displays: !input displays
+  day_brightness: !input day_brightness
+  night_brightness: !input night_brightness
+  night_mode: !input night_mode
+  night_start: !input night_start
+  night_end: !input night_end
+
+trigger:
+  - platform: time
+    at: !input night_start
+  - platform: time
+    at: !input night_end
+  - platform: sun
+    event: sunset
+  - platform: sun
+    event: sunrise
+  - platform: homeassistant
+    event: start
+  - platform: state
+    entity_id: !input displays
+    from: "unavailable"
+    for: "00:00:10"
+
+action:
+  - variables:
+      is_night: >-
+        {% if night_mode == 'sun' %}
+          {{ is_state('sun.sun', 'below_horizon') }}
+        {% else %}
+          {% set t = now().strftime('%H:%M:%S') %}
+          {% if night_start > night_end %}
+            {{ t >= night_start or t < night_end }}
+          {% else %}
+            {{ night_start <= t < night_end }}
+          {% endif %}
+        {% endif %}
+      target_brightness: "{{ night_brightness if is_night else day_brightness }}"
+  - repeat:
+      for_each: "{{ displays }}"
+      sequence:
+        - if:
+            - condition: template
+              value_template: >-
+                {{ states(repeat.item) not in ['unavailable', 'unknown']
+                   and states(repeat.item) | float(-1) != target_brightness | float }}
+          then:
+            - action: number.set_value
+              target:
+                entity_id: "{{ repeat.item }}"
+              data:
+                value: >-
+                  {{ [[target_brightness | float, state_attr(repeat.item, 'min') | float(0)] | max,
+                      state_attr(repeat.item, 'max') | float(100)] | min }}
