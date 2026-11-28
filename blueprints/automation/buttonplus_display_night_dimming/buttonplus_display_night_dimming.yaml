@@ -127,10 +127,11 @@ trigger:
     at: !input night_start
   - platform: time
     at: !input night_end
-  - platform: sun
-    event: sunset
-  - platform: sun
-    event: sunrise
+  - platform: state
+    entity_id: sun.sun
+    to:
+      - above_horizon
+      - below_horizon
   - platform: homeassistant
     event: start
   - platform: state
