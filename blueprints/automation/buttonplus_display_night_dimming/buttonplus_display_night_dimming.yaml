@@ -12,6 +12,9 @@ blueprint:
     `number.<device>_brightness_mini_display`).
 
     Night is either a fixed time window or the period the sun is below the horizon.
+    Alternatively, use an illuminance (lux) sensor: brightness then follows the
+    room light, scaling between the night and day brightness (log scale).
+    If the sensor is unavailable, it falls back to sun-based dimming.
     The correct brightness is also re-applied on Home Assistant start and when a
     display comes back online (e.g. after a reboot or firmware update).
   source_url: https://raw.githubusercontent.com/kuch4r/ha-blueprints/main/blueprints/automation/buttonplus_display_night_dimming/buttonplus_display_night_dimming.yaml
@@ -53,6 +56,8 @@ blueprint:
               value: time
             - label: Sun (sunset to sunrise)
               value: sun
+            - label: Light sensor (follow room light)
+              value: lux
     night_start:
       name: Night start
       description: Used when "Fixed times" is selected.
@@ -65,9 +70,45 @@ blueprint:
       default: "07:00:00"
       selector:
         time: {}
+    light_sensor:
+      name: Light sensor
+      description: Illuminance sensor, used when "Light sensor" is selected.
+      default: []
+      selector:
+        entity:
+          domain: sensor
+          device_class: illuminance
+    dark_lux:
+      name: Dark level
+      description: At or below this lux the night brightness is used.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 1000
+          unit_of_measurement: lx
+          mode: box
+    bright_lux:
+      name: Bright level
+      description: At or above this lux the day brightness is used.
+      default: 200
+      selector:
+        number:
+          min: 1
+          max: 100000
+          unit_of_measurement: lx
+          mode: box
+    min_step:
+      name: Minimum change
+      description: Ignore light-sensor driven changes smaller than this, to avoid constant small updates.
+      default: 5
+      selector:
+        number:
+          min: 0
+          max: 50
+          unit_of_measurement: "%"
 
-mode: queued
-max: 5
+mode: restart
 
 variables:
   displays: !input displays
@@ -76,6 +117,10 @@ variables:
   night_mode: !input night_mode
   night_start: !input night_start
   night_end: !input night_end
+  light_sensor: !input light_sensor
+  dark_lux: !input dark_lux
+  bright_lux: !input bright_lux
+  min_step: !input min_step
 
 trigger:
   - platform: time
@@ -92,29 +137,47 @@ trigger:
     entity_id: !input displays
     from: "unavailable"
     for: "00:00:10"
+  - platform: state
+    entity_id: !input light_sensor
+    to: ~
 
 action:
   - variables:
-      is_night: >-
-        {% if night_mode == 'sun' %}
-          {{ is_state('sun.sun', 'below_horizon') }}
+      sensor: >-
+        {{ (light_sensor if light_sensor is string else (light_sensor | first if light_sensor else '')) }}
+      lux: >-
+        {{ states(sensor) | float(-1) if night_mode == 'lux' and sensor else -1 }}
+      target_brightness: >-
+        {% if lux >= 0 %}
+          {% set lo = [dark_lux | float, 0] | max %}
+          {% set hi = [bright_lux | float, lo + 1] | max %}
+          {% set f = ((lux + 1) | log - (lo + 1) | log) / ((hi + 1) | log - (lo + 1) | log) %}
+          {% set f = [[f, 0] | max, 1] | min %}
+          {{ (night_brightness + f * (day_brightness - night_brightness)) | round(0) | int }}
         {% else %}
-          {% set t = now().strftime('%H:%M:%S') %}
-          {% if night_start > night_end %}
-            {{ t >= night_start or t < night_end }}
+          {% if night_mode in ['sun', 'lux'] %}
+            {% set is_night = is_state('sun.sun', 'below_horizon') %}
           {% else %}
-            {{ night_start <= t < night_end }}
+            {% set t = now().strftime('%H:%M:%S') %}
+            {% if night_start > night_end %}
+              {% set is_night = t >= night_start or t < night_end %}
+            {% else %}
+              {% set is_night = night_start <= t < night_end %}
+            {% endif %}
           {% endif %}
+          {{ night_brightness if is_night else day_brightness }}
         {% endif %}
-      target_brightness: "{{ night_brightness if is_night else day_brightness }}"
   - repeat:
       for_each: "{{ displays }}"
       sequence:
         - if:
             - condition: template
               value_template: >-
-                {{ states(repeat.item) not in ['unavailable', 'unknown']
-                   and states(repeat.item) | float(-1) != target_brightness | float }}
+                {% set cur = states(repeat.item) | float(-1) %}
+                {% set tgt = target_brightness | float %}
+                {{ states(repeat.item) not in ['unavailable', 'unknown'] and cur != tgt
+                   and ((cur - tgt) | abs >= min_step | float
+                        or tgt in [night_brightness | float, day_brightness | float]) }}
           then:
             - action: number.set_value
               target:
