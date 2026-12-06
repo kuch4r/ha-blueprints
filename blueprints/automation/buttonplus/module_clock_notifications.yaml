@@ -160,8 +160,8 @@ trigger:
     id: refresh
     entity_id: !input todo_list
   - platform: persistent_notification
-    id: pn_added
-    update_type: [added]
+    id: pn_upsert
+    update_type: [added, updated]
   - platform: persistent_notification
     id: pn_removed
     update_type: [removed]
@@ -203,43 +203,9 @@ condition:
     value_template: >-
       {{ (trigger.id == 'button' and btn in my_buttons and evt in press_events)
          or trigger.id == 'refresh'
-         or (trigger.id in ['pn_added', 'pn_removed'] and mirror_persistent and todo_list != '') }}
+         or (trigger.id in ['pn_upsert', 'pn_removed'] and mirror_persistent and todo_list != '') }}
 
 action:
-  - choose:
-      - conditions: "{{ trigger.id == 'pn_added' }}"
-        sequence:
-          - action: todo.add_item
-            target:
-              entity_id: "{{ todo_list }}"
-            data:
-              item: >-
-                {% set n = trigger.notification %}
-                {{ ((n.title ~ ': ') if n.title else '') ~ n.message }}
-              description: "pn:{{ trigger.notification.notification_id }}"
-          - stop: Mirrored persistent notification
-      - conditions: "{{ trigger.id == 'pn_removed' }}"
-        sequence:
-          - action: todo.get_items
-            target:
-              entity_id: "{{ todo_list }}"
-            data:
-              status: needs_action
-            response_variable: pn_items
-          - repeat:
-              for_each: >-
-                {{ pn_items[todo_list]['items']
-                   | selectattr('description', 'defined')
-                   | selectattr('description', 'eq', 'pn:' ~ trigger.notification.notification_id)
-                   | map(attribute='uid') | list }}
-              sequence:
-                - action: todo.update_item
-                  target:
-                    entity_id: "{{ todo_list }}"
-                  data:
-                    item: "{{ repeat.item }}"
-                    status: completed
-          - stop: Persistent notification removed
   - variables:
       idx: 0
       shown_uid: ""
@@ -247,12 +213,67 @@ action:
         {% if btn != '' and btn == next_button | trim %}next
         {%- elif btn != '' and btn == read_button | trim %}read
         {%- endif %}
+      pn_action: "{{ trigger.id if trigger.id in ['pn_upsert', 'pn_removed'] else '' }}"
+      pn_id: "{{ trigger.notification.notification_id if trigger.id in ['pn_upsert', 'pn_removed'] else '' }}"
+      pn_text: >-
+        {% if trigger.id == 'pn_upsert' %}
+          {% set n = trigger.notification %}
+          {{ ((n.title ~ ': ') if n.title else '') ~ n.message }}
+        {% endif %}
       browsing: "{{ cmd != '' }}"
       done: false
       items: []
   - repeat:
       until: "{{ done }}"
       sequence:
+        - if:
+            - condition: template
+              value_template: "{{ todo_list != '' and mirror_persistent and pn_action in ['pn_upsert', 'pn_removed'] and pn_id != '' }}"
+          then:
+            - action: todo.get_items
+              target:
+                entity_id: "{{ todo_list }}"
+              data:
+                status: needs_action
+              response_variable: pn_items
+            - variables:
+                pn_uids: >-
+                  {{ pn_items[todo_list]['items']
+                     | selectattr('description', 'defined')
+                     | selectattr('description', 'eq', 'pn:' ~ pn_id)
+                     | map(attribute='uid') | list }}
+            - choose:
+                - conditions: "{{ pn_action == 'pn_upsert' and pn_uids | count > 0 }}"
+                  sequence:
+                    - action: todo.update_item
+                      target:
+                        entity_id: "{{ todo_list }}"
+                      data:
+                        item: "{{ pn_uids[0] }}"
+                        rename: "{{ pn_text }}"
+                - conditions: "{{ pn_action == 'pn_upsert' }}"
+                  sequence:
+                    - action: todo.add_item
+                      target:
+                        entity_id: "{{ todo_list }}"
+                      data:
+                        item: "{{ pn_text }}"
+                        description: "pn:{{ pn_id }}"
+                - conditions: "{{ pn_action == 'pn_removed' }}"
+                  sequence:
+                    - repeat:
+                        for_each: "{{ pn_uids }}"
+                        sequence:
+                          - action: todo.update_item
+                            target:
+                              entity_id: "{{ todo_list }}"
+                            data:
+                              item: "{{ repeat.item }}"
+                              status: completed
+            - variables:
+                pn_action: ""
+                pn_id: ""
+                pn_text: ""
         - if:
             - condition: template
               value_template: "{{ todo_list != '' }}"
@@ -352,14 +373,21 @@ action:
           then:
             - wait_for_trigger:
                 - platform: mqtt
+                  id: button
                   topic: "{{ topic_prefix }}/{{ device_name }}/button/+/pushbutton"
+                - platform: persistent_notification
+                  id: pn_upsert
+                  update_type: [added, updated]
+                - platform: persistent_notification
+                  id: pn_removed
+                  update_type: [removed]
               timeout:
                 seconds: "{{ browse_timeout | int }}"
               continue_on_timeout: true
             - variables:
-                wbtn: "{{ wait.trigger.topic.split('/')[-2] if wait.trigger else '' }}"
+                wbtn: "{{ wait.trigger.topic.split('/')[-2] if wait.trigger and wait.trigger.id == 'button' else '' }}"
                 wevt: >-
-                  {% if wait.trigger %}
+                  {% if wait.trigger and wait.trigger.id == 'button' %}
                     {% set p = wait.trigger.payload_json if wait.trigger.payload_json is defined else none %}
                     {{ (p.event_type if p is mapping and 'event_type' in p else wait.trigger.payload) | string | lower }}
                   {% endif %}
@@ -368,6 +396,13 @@ action:
                   {% if wevt in press_events and wbtn != '' and wbtn == next_button | trim %}next
                   {%- elif wevt in press_events and wbtn != '' and wbtn == read_button | trim %}read
                   {%- endif %}
+                pn_action: "{{ wait.trigger.id if wait.trigger and wait.trigger.id in ['pn_upsert', 'pn_removed'] else '' }}"
+                pn_id: "{{ wait.trigger.notification.notification_id if wait.trigger and wait.trigger.id in ['pn_upsert', 'pn_removed'] else '' }}"
+                pn_text: >-
+                  {% if wait.trigger and wait.trigger.id == 'pn_upsert' %}
+                    {% set n = wait.trigger.notification %}
+                    {{ ((n.title ~ ': ') if n.title else '') ~ n.message }}
+                  {% endif %}
                 idx: "{{ idx if wait.trigger else 0 }}"
                 shown_uid: "{{ shown_uid if wait.trigger else '' }}"
                 browsing: "{{ wait.trigger is not none }}"
