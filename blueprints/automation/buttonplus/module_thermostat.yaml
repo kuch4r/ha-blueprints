@@ -122,6 +122,11 @@ blueprint:
           default: [0, 0, 255]
           selector:
             color_rgb: {}
+        heating_color:
+          name: Heating LED color (+/- buttons while heating)
+          default: [255, 100, 0]
+          selector:
+            color_rgb: {}
     advanced_section:
       name: Advanced
       collapsed: true
@@ -171,6 +176,7 @@ variables:
   led_side: !input led_side
   disabled_color: !input disabled_color
   window_color: !input window_color
+  heating_color: !input heating_color
   press_events: !input press_events
   base: "{{ topic_prefix | trim }}/{{ device_name | trim }}"
   my_buttons: "{{ [plus_button, minus_button, disable_button] | map('trim') | reject('eq', '') | list }}"
@@ -212,7 +218,7 @@ action:
               hvac_mode: "{{ on_hvac_mode if is_state(climate_entity, 'off') else 'off' }}"
   - variables:
       messages: >-
-        {% set ns = namespace(m=[]) %}
+        {% set ns = namespace(m=[], leds={}) %}
         {% set is_off = is_state(climate_entity, 'off') %}
         {% set cur = state_attr(climate_entity, 'current_temperature') %}
         {% set tgt = state_attr(climate_entity, 'temperature') %}
@@ -229,17 +235,20 @@ action:
         {% endif %}
         {% set window_open = window_sensors | select('is_state', 'on') | list | count > 0 %}
         {% set hexc = '#%02x%02x%02x' %}
-        {% set leds = {} %}
+        {% set heating = state_attr(climate_entity, 'hvac_action') == 'heating' %}
+        {% for b in [plus_button | trim, minus_button | trim] | reject('eq', '') %}
+          {% set ns.leds = dict(ns.leds, **{b: (hexc | format(heating_color[0], heating_color[1], heating_color[2])) if heating else '#000000'}) %}
+        {% endfor %}
         {% if window_led_button | trim %}
-          {% set leds = dict(leds, **{window_led_button | trim: (hexc | format(window_color[0], window_color[1], window_color[2])) if window_open else '#000000'}) %}
+          {% set ns.leds = dict(ns.leds, **{window_led_button | trim: (hexc | format(window_color[0], window_color[1], window_color[2])) if window_open else '#000000'}) %}
         {% endif %}
         {% if disable_button | trim %}
           {% set c = (hexc | format(disabled_color[0], disabled_color[1], disabled_color[2])) if is_off
-                     else leds.get(disable_button | trim, '#000000') %}
-          {% set leds = dict(leds, **{disable_button | trim: c}) %}
+                     else ns.leds.get(disable_button | trim, '#000000') %}
+          {% set ns.leds = dict(ns.leds, **{disable_button | trim: c}) %}
         {% endif %}
         {% set sides = ['front', 'wall'] if led_side == 'both' else [led_side] %}
-        {% for b, c in leds.items() %}
+        {% for b, c in ns.leds.items() %}
           {% for s in sides %}
             {% set ns.m = ns.m + [{'topic': base ~ '/button/' ~ b ~ '/led/' ~ s ~ '/rgb/set', 'payload': c}] %}
           {% endfor %}
