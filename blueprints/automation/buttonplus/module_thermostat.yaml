@@ -197,18 +197,33 @@ action:
         sequence:
           - variables:
               cur_target: "{{ state_attr(climate_entity, 'temperature') | float(none) }}"
-          - condition: template
-            value_template: "{{ cur_target is not none }}"
-          - action: climate.set_temperature
-            target:
-              entity_id: "{{ climate_entity }}"
-            data:
-              temperature: >-
-                {% set d = step | float if btn == plus_button | trim else -(step | float) %}
-                {% set t = ((cur_target + d) / step | float) | round(0) * step | float %}
-                {% set lo = state_attr(climate_entity, 'min_temp') | float(-100) %}
-                {% set hi = state_attr(climate_entity, 'max_temp') | float(100) %}
-                {{ [[t, lo] | max, hi] | min | round(2) }}
+              cur_low: "{{ state_attr(climate_entity, 'target_temp_low') | float(none) }}"
+              cur_high: "{{ state_attr(climate_entity, 'target_temp_high') | float(none) }}"
+              delta: "{{ step | float if btn == plus_button | trim else -(step | float) }}"
+              lo: "{{ state_attr(climate_entity, 'min_temp') | float(-100) }}"
+              hi: "{{ state_attr(climate_entity, 'max_temp') | float(100) }}"
+          - choose:
+              - conditions: "{{ cur_target is not none }}"
+                sequence:
+                  - action: climate.set_temperature
+                    target:
+                      entity_id: "{{ climate_entity }}"
+                    data:
+                      temperature: >-
+                        {% set t = ((cur_target + delta) / step | float) | round(0) * step | float %}
+                        {{ [[t, lo] | max, hi] | min | round(2) }}
+              - conditions: "{{ cur_low is not none and cur_high is not none }}"
+                sequence:
+                  - action: climate.set_temperature
+                    target:
+                      entity_id: "{{ climate_entity }}"
+                    data:
+                      target_temp_low: >-
+                        {% set t = ((cur_low + delta) / step | float) | round(0) * step | float %}
+                        {{ [[t, lo] | max, hi] | min | round(2) }}
+                      target_temp_high: >-
+                        {% set t = ((cur_high + delta) / step | float) | round(0) * step | float %}
+                        {{ [[t, lo] | max, hi] | min | round(2) }}
       - conditions: "{{ btn != '' and btn == disable_button | trim }}"
         sequence:
           - action: climate.set_hvac_mode
@@ -222,6 +237,8 @@ action:
         {% set is_off = is_state(climate_entity, 'off') %}
         {% set cur = state_attr(climate_entity, 'current_temperature') %}
         {% set tgt = state_attr(climate_entity, 'temperature') %}
+        {% set tgt_lo = state_attr(climate_entity, 'target_temp_low') %}
+        {% set tgt_hi = state_attr(climate_entity, 'target_temp_high') %}
         {% set fmt = '%.1f' %}
         {% if current_temp_item | trim %}
           {% set path = base ~ '/displayitem/' ~ current_temp_item | trim %}
@@ -230,7 +247,16 @@ action:
         {% endif %}
         {% if set_temp_item | trim %}
           {% set path = base ~ '/displayitem/' ~ set_temp_item | trim %}
-          {% set ns.m = ns.m + [{'topic': path ~ '/value/set', 'payload': off_text if is_off else ((fmt | format(tgt | float)) if is_number(tgt) else '--')},
+          {% if is_off %}
+            {% set tgt_str = off_text %}
+          {% elif is_number(tgt) %}
+            {% set tgt_str = fmt | format(tgt | float) %}
+          {% elif is_number(tgt_lo) and is_number(tgt_hi) %}
+            {% set tgt_str = (fmt | format(tgt_lo | float)) ~ '-' ~ (fmt | format(tgt_hi | float)) %}
+          {% else %}
+            {% set tgt_str = '--' %}
+          {% endif %}
+          {% set ns.m = ns.m + [{'topic': path ~ '/value/set', 'payload': tgt_str},
                                 {'topic': path ~ '/unit/set', 'payload': '' if is_off else unit}] %}
         {% endif %}
         {% set window_open = window_sensors | select('is_state', 'on') | list | count > 0 %}
