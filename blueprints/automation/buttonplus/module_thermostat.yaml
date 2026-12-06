@@ -11,8 +11,8 @@ blueprint:
     Uses the Button+ firmware 2.x+ default MQTT topics under `<prefix>/<device>/`.
     Leave any display item or button empty to not use it. Display item IDs are the
     item numbers from the Button+ display configuration; button IDs are
-    `<button>-<page>` (e.g. `6-1`). The display module has no LEDs, so LED
-    indicators must be on bar buttons.
+    `<button>-<page>` (e.g. `6-1`). Any button with an LED can be used as an
+    indicator, including the display module's buttons.
   source_url: https://raw.githubusercontent.com/kuch4r/ha-blueprints/main/blueprints/automation/buttonplus/module_thermostat.yaml
   domain: automation
   homeassistant:

@@ -20,7 +20,7 @@ Blueprints for [Button+](https://button.plus) v2 (firmware 2.x+, MQTT with defau
 - Brightness is the core; every other feature is a separate module blueprint.
 - To enable a module on a Button+, create an automation from the module blueprint and enter that device's name (as in its MQTT topics `buttonplus/<device>/...`). Create one automation per module per device; a device only gets the modules you create.
 - In each automation you map the module's functions to your layout: display item IDs (as configured on the Button+) and button IDs in `<button>-<page>` form (e.g. `6-1`). Leave a field empty to not use that function.
-- The display module has no LEDs, so LED indicators are assigned to bar buttons.
+- LED indicators are set per button: any button with an LED can be used, including the 2 buttons on the display module (the screen itself has no separate LED).
 
 | Module | What it does | Import |
 |---|---|---|
