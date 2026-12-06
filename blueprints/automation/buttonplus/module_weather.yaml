@@ -249,11 +249,11 @@ action:
               {% set dname = today_text if delta <= 0 else (tomorrow_text if delta == 1 else dt.strftime('%a %d')) %}
               {% set ns.m = ns.m + item(day_item, dname, '') | from_json %}
               {% set cur_cond = states(weather_entity) %}
-              {% set cond = cur_cond if day == 0 and cur_cond not in ['unknown', 'unavailable'] else (f.condition if f.condition is defined else cur_cond) %}
+              {% set cond = cur_cond if delta <= 0 and cur_cond not in ['unknown', 'unavailable'] else (f.condition if f.condition is defined else cur_cond) %}
               {% set ns.m = ns.m + item(condition_item, conditions_text.get(cond, cond | replace('-', ' ') | capitalize), '') | from_json %}
               {% set ns.m = ns.m + item(max_temp_item, num(f.temperature if f.temperature is defined else none), tunit) | from_json %}
               {% set ns.m = ns.m + item(min_temp_item, num(f.templow if f.templow is defined else none), tunit) | from_json %}
-              {% set wind = f.wind_speed if f.wind_speed is defined else (state_attr(weather_entity, 'wind_speed') if day == 0 else none) %}
+              {% set wind = f.wind_speed if f.wind_speed is defined else (state_attr(weather_entity, 'wind_speed') if delta <= 0 else none) %}
               {% set ns.m = ns.m + item(wind_item, num(wind), wunit) | from_json %}
               {% if f.precipitation_probability is defined and is_number(f.precipitation_probability) and f.precipitation_probability | float > 0 %}
                 {% set rain = item(rain_item, num(f.precipitation_probability), '%') %}
