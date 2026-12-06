@@ -288,8 +288,13 @@ action:
                 items: "{{ resp[todo_list]['items'] }}"
                 target_item: >-
                   {% if shown_uid != '' %}
-                    {% set matched = items | selectattr('uid', 'eq', shown_uid) | list %}
-                    {{ matched[0] if matched else none }}
+                    {% set ns = namespace(found=none) %}
+                    {% for it in items %}
+                      {% if ('u:' ~ it.uid) == shown_uid and ns.found is none %}
+                        {% set ns.found = it %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ ns.found }}
                   {% else %}
                     {{ items[0] if items | count > 0 else none }}
                   {% endif %}
@@ -321,16 +326,17 @@ action:
             - variables:
                 idx: >-
                   {% set n = items | count %}
-                  {% set uids = items | map(attribute='uid') | list %}
+                  {% set uids = items | map(attribute='uid') | map('string') | list %}
+                  {% set suid = shown_uid[2:] if shown_uid.startswith('u:') else '' %}
                   {% if n == 0 %}0
                   {%- elif cmd == 'next' -%}
-                    {%- set cur = uids.index(shown_uid) if shown_uid in uids else 0 -%}
+                    {%- set cur = uids.index(suid) if suid in uids else 0 -%}
                     {{ (cur + 1) % n }}
-                  {%- elif cmd != 'read' and shown_uid in uids -%}
-                    {{ uids.index(shown_uid) }}
+                  {%- elif cmd != 'read' and suid in uids -%}
+                    {{ uids.index(suid) }}
                   {%- else %}{{ [idx | int, n - 1] | min }}{% endif %}
             - variables:
-                shown_uid: "{{ items[idx | int].uid if items | count > 0 else '' }}"
+                shown_uid: "{{ ('u:' ~ items[idx | int].uid) if items | count > 0 else '' }}"
         - variables:
             messages: >-
               {% set ns = namespace(m=[]) %}
