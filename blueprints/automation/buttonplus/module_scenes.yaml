@@ -1,0 +1,181 @@
+blueprint:
+  name: Button+ - Module - Light scenes
+  description: |
+    # Button+ - Module - Light scenes
+
+    Puts 2-6 scenes on Button+ buttons. Pressing a button activates its scene;
+    the LED of the button whose scene was activated last lights up white.
+    Optionally, one button cycles through all scenes and a display item shows
+    the active scene name.
+
+    Scenes and buttons are matched by position: the 1st scene goes to the 1st
+    button ID, and so on. Button IDs are `<button>-<page>` (e.g. `6-1`).
+    Uses the Button+ firmware 2.x+ default MQTT topics under `<prefix>/<device>/`.
+  source_url: https://raw.githubusercontent.com/kuch4r/ha-blueprints/main/blueprints/automation/buttonplus/module_scenes.yaml
+  domain: automation
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    device_section:
+      name: Button+ device
+      input:
+        device_name:
+          name: Button+ device name
+          description: Device name as used in its MQTT topics (`buttonplus/<device>/...`).
+          selector:
+            text: {}
+        topic_prefix:
+          name: MQTT topic prefix
+          default: buttonplus
+          selector:
+            text: {}
+    scenes_section:
+      name: Scenes and buttons
+      input:
+        scenes:
+          name: Scenes (in button order)
+          selector:
+            entity:
+              domain: scene
+              multiple: true
+        scene_buttons:
+          name: Scene buttons (in scene order)
+          description: One button ID per scene, e.g. `6-1`, `6-2`, `7-1`.
+          default: []
+          selector:
+            text:
+              multiple: true
+        cycle_button:
+          name: Cycle button (optional)
+          description: Activates the next scene in the list on each press.
+          default: ""
+          selector:
+            text: {}
+        scene_name_item:
+          name: Active scene display item (optional)
+          default: ""
+          selector:
+            text: {}
+    leds_section:
+      name: LEDs
+      input:
+        led_side:
+          name: LED to use
+          default: front
+          selector:
+            select:
+              options: [front, wall, both]
+        active_color:
+          name: Active scene LED color
+          default: [255, 255, 255]
+          selector:
+            color_rgb: {}
+    advanced_section:
+      name: Advanced
+      collapsed: true
+      input:
+        press_events:
+          name: Button press event types
+          description: "`event_type` values (from the pushbutton topic payload) treated as a press."
+          default: [click, shortpress, short_press, single]
+          selector:
+            text:
+              multiple: true
+
+mode: queued
+max: 10
+
+trigger_variables:
+  topic_prefix: !input topic_prefix
+  device_name: !input device_name
+
+trigger:
+  - platform: mqtt
+    id: button
+    topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/button/+/pushbutton"
+  - platform: state
+    id: refresh
+    entity_id: !input scenes
+  - platform: homeassistant
+    id: refresh
+    event: start
+
+variables:
+  scenes: !input scenes
+  scene_buttons_in: !input scene_buttons
+  scene_buttons: "{{ scene_buttons_in | map('trim') | list }}"
+  cycle_button: !input cycle_button
+  scene_name_item: !input scene_name_item
+  led_side: !input led_side
+  active_color: !input active_color
+  press_events_in: !input press_events
+  press_events: "{{ press_events_in | map('string') | map('lower') | list }}"
+  base: "{{ topic_prefix | trim }}/{{ device_name | trim }}"
+  my_buttons: "{{ (scene_buttons + [cycle_button | trim]) | reject('eq', '') | list }}"
+  btn: "{{ trigger.topic.split('/')[-2] if trigger.id == 'button' else '' }}"
+  evt: >-
+    {% if trigger.id == 'button' %}
+      {% set p = trigger.payload_json if trigger.payload_json is defined else none %}
+      {{ (p.event_type if p is mapping and 'event_type' in p else trigger.payload) | string | lower }}
+    {% endif %}
+  active_index: >-
+    {% set ns = namespace(i=-1, t=none) %}
+    {% for s in scenes %}
+      {% set t = as_datetime(states(s)) %}
+      {% if t is not none and (ns.t is none or t > ns.t) %}
+        {% set ns.i = loop.index0 %}
+        {% set ns.t = t %}
+      {% endif %}
+    {% endfor %}
+    {{ ns.i }}
+
+condition:
+  - condition: template
+    value_template: "{{ trigger.id != 'button' or (btn in my_buttons and evt in press_events) }}"
+
+action:
+  - if:
+      - condition: template
+        value_template: "{{ trigger.id == 'button' }}"
+    then:
+      - variables:
+          target_scene: >-
+            {% if btn in scene_buttons and scene_buttons.index(btn) < scenes | count %}
+              {{ scenes[scene_buttons.index(btn)] }}
+            {% elif btn == cycle_button | trim and scenes | count > 0 %}
+              {{ scenes[(active_index | int + 1) % (scenes | count)] }}
+            {% endif %}
+      - condition: template
+        value_template: "{{ target_scene | trim != '' }}"
+      # The scene state change re-triggers this automation, which updates the LEDs.
+      - action: scene.turn_on
+        target:
+          entity_id: "{{ target_scene | trim }}"
+    else:
+      - variables:
+          messages: >-
+            {% set ns = namespace(m=[]) %}
+            {% set c = '#%02x%02x%02x' | format(active_color[0], active_color[1], active_color[2]) %}
+            {% set sides = ['front', 'wall'] if led_side == 'both' else [led_side] %}
+            {% for b in scene_buttons %}
+              {% set i = loop.index0 %}
+              {% if b and i < scenes | count %}
+                {% for s in sides %}
+                  {% set ns.m = ns.m + [{'topic': base ~ '/button/' ~ b ~ '/led/' ~ s ~ '/rgb/set',
+                                         'payload': c if i == active_index | int else '#000000'}] %}
+                {% endfor %}
+              {% endif %}
+            {% endfor %}
+            {% if scene_name_item | trim %}
+              {% set name = (state_attr(scenes[active_index | int], 'friendly_name') | default('', true)) if active_index | int >= 0 else '' %}
+              {% set ns.m = ns.m + [{'topic': base ~ '/displayitem/' ~ scene_name_item | trim ~ '/value/set', 'payload': name}] %}
+            {% endif %}
+            {{ ns.m | to_json }}
+      - repeat:
+          for_each: "{{ messages }}"
+          sequence:
+            - action: mqtt.publish
+              data:
+                topic: "{{ repeat.item.topic }}"
+                payload: "{{ repeat.item.payload }}"
+                retain: true

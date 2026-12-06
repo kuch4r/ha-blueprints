@@ -1,0 +1,327 @@
+blueprint:
+  name: Button+ - Module - Weather
+  description: |
+    # Button+ - Module - Weather
+
+    Shows the outside temperature (from a sensor) and the daily forecast of a
+    `weather` entity on Button+ display items: day, condition, max/min temperature,
+    max wind and rain. Previous/next buttons move between forecast days; after a
+    few seconds without presses it returns to today.
+
+    Uses the Button+ firmware 2.x+ default MQTT topics under `<prefix>/<device>/`.
+    Leave any display item or button empty to not use it. Display item IDs are the
+    item numbers from the Button+ display configuration; button IDs are
+    `<button>-<page>` (e.g. `6-1`).
+  source_url: https://raw.githubusercontent.com/kuch4r/ha-blueprints/main/blueprints/automation/buttonplus/module_weather.yaml
+  domain: automation
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    device_section:
+      name: Button+ device
+      input:
+        device_name:
+          name: Button+ device name
+          description: Device name as used in its MQTT topics (`buttonplus/<device>/...`).
+          selector:
+            text: {}
+        topic_prefix:
+          name: MQTT topic prefix
+          default: buttonplus
+          selector:
+            text: {}
+    entities_section:
+      name: Entities
+      input:
+        weather_entity:
+          name: Weather forecast
+          selector:
+            entity:
+              domain: weather
+        outdoor_sensor:
+          name: Outside temperature sensor (optional)
+          description: If empty, the weather entity's current temperature is used.
+          default: []
+          selector:
+            entity:
+              domain: sensor
+              device_class: temperature
+    display_section:
+      name: Display items
+      input:
+        outdoor_temp_item:
+          name: Outside temperature item
+          default: ""
+          selector:
+            text: {}
+        day_item:
+          name: Forecast day item (Today / Tomorrow / Mon 08)
+          default: ""
+          selector:
+            text: {}
+        condition_item:
+          name: Condition item
+          default: ""
+          selector:
+            text: {}
+        max_temp_item:
+          name: Max temperature item
+          default: ""
+          selector:
+            text: {}
+        min_temp_item:
+          name: Min temperature item
+          default: ""
+          selector:
+            text: {}
+        wind_item:
+          name: Max wind item
+          default: ""
+          selector:
+            text: {}
+        rain_item:
+          name: Rain item
+          description: Precipitation probability (%) if the provider has it, otherwise precipitation amount.
+          default: ""
+          selector:
+            text: {}
+    buttons_section:
+      name: Buttons
+      input:
+        prev_button:
+          name: Previous day button
+          default: ""
+          selector:
+            text: {}
+        next_button:
+          name: Next day button
+          default: ""
+          selector:
+            text: {}
+        browse_timeout:
+          name: Return to today after
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 300
+              unit_of_measurement: s
+    advanced_section:
+      name: Advanced
+      collapsed: true
+      input:
+        press_events:
+          name: Button press event types
+          description: "`event_type` values (from the pushbutton topic payload) treated as a press."
+          default: [click, shortpress, short_press, single]
+          selector:
+            text:
+              multiple: true
+        today_text:
+          name: Text for today
+          default: Today
+          selector:
+            text: {}
+        tomorrow_text:
+          name: Text for tomorrow
+          default: Tomorrow
+          selector:
+            text: {}
+        no_rain_text:
+          name: Text when no rain is expected
+          default: "No rain"
+          selector:
+            text: {}
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  topic_prefix: !input topic_prefix
+  device_name: !input device_name
+
+trigger:
+  - platform: mqtt
+    id: button
+    topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/button/+/pushbutton"
+  - platform: state
+    id: refresh
+    entity_id: !input weather_entity
+  - platform: state
+    id: refresh
+    entity_id: !input outdoor_sensor
+  - platform: time_pattern
+    id: refresh
+    minutes: "/30"
+  - platform: homeassistant
+    id: refresh
+    event: start
+
+variables:
+  weather_entity: !input weather_entity
+  outdoor_sensor_in: !input outdoor_sensor
+  outdoor_sensor: "{{ outdoor_sensor_in if outdoor_sensor_in is string else (outdoor_sensor_in | first if outdoor_sensor_in else '') }}"
+  outdoor_temp_item: !input outdoor_temp_item
+  day_item: !input day_item
+  condition_item: !input condition_item
+  max_temp_item: !input max_temp_item
+  min_temp_item: !input min_temp_item
+  wind_item: !input wind_item
+  rain_item: !input rain_item
+  prev_button: !input prev_button
+  next_button: !input next_button
+  browse_timeout: !input browse_timeout
+  press_events_in: !input press_events
+  press_events: "{{ press_events_in | map('string') | map('lower') | list }}"
+  today_text: !input today_text
+  tomorrow_text: !input tomorrow_text
+  no_rain_text: !input no_rain_text
+  base: "{{ topic_prefix | trim }}/{{ device_name | trim }}"
+  my_buttons: "{{ [prev_button, next_button] | map('trim') | reject('eq', '') | list }}"
+  btn: "{{ trigger.topic.split('/')[-2] if trigger.id == 'button' else '' }}"
+  evt: >-
+    {% if trigger.id == 'button' %}
+      {% set p = trigger.payload_json if trigger.payload_json is defined else none %}
+      {{ (p.event_type if p is mapping and 'event_type' in p else trigger.payload) | string | lower }}
+    {% endif %}
+  conditions_text:
+    clear-night: Clear
+    cloudy: Cloudy
+    exceptional: Exceptional
+    fog: Fog
+    hail: Hail
+    lightning: Storm
+    lightning-rainy: Storm
+    partlycloudy: Partly cloudy
+    pouring: Heavy rain
+    rainy: Rain
+    snowy: Snow
+    snowy-rainy: Sleet
+    sunny: Sunny
+    windy: Windy
+    windy-variant: Windy
+
+condition:
+  - condition: template
+    value_template: "{{ trigger.id != 'button' or (btn in my_buttons and evt in press_events) }}"
+
+action:
+  - variables:
+      day: 0
+      cmd: "{{ 'next' if btn == next_button | trim and btn != '' else ('prev' if btn == prev_button | trim and btn != '' else '') }}"
+      browsing: "{{ cmd != '' }}"
+      done: false
+  - repeat:
+      until: "{{ done }}"
+      sequence:
+        - action: weather.get_forecasts
+          target:
+            entity_id: "{{ weather_entity }}"
+          data:
+            type: daily
+          response_variable: fc
+          continue_on_error: true
+        - variables:
+            forecast: "{{ fc[weather_entity].forecast if fc is defined and fc and weather_entity in fc else [] }}"
+            day: >-
+              {% set n = [forecast | count, 1] | max %}
+              {% set d = day + (1 if cmd == 'next' else (-1 if cmd == 'prev' else 0)) %}
+              {{ [[d, 0] | max, n - 1] | min }}
+        - variables:
+            messages: >-
+              {% set ns = namespace(m=[]) %}
+              {% set f = forecast[day] if forecast | count > day else {} %}
+              {% set tunit = state_attr(weather_entity, 'temperature_unit') or '°C' %}
+              {% set wunit = state_attr(weather_entity, 'wind_speed_unit') or '' %}
+              {% set punit = state_attr(weather_entity, 'precipitation_unit') or 'mm' %}
+              {% macro item(id, value, unit) %}
+                {%- if id | trim -%}
+                  {{- [{'topic': base ~ '/displayitem/' ~ id | trim ~ '/value/set', 'payload': value | string},
+                       {'topic': base ~ '/displayitem/' ~ id | trim ~ '/unit/set', 'payload': unit | string}] | to_json -}}
+                {%- else -%}[]{%- endif -%}
+              {% endmacro %}
+              {% macro num(v, digits=0) %}{{ (v | float | round(digits)) if is_number(v) else '--' }}{% endmacro %}
+              {% set out = states(outdoor_sensor) if outdoor_sensor else state_attr(weather_entity, 'temperature') %}
+              {% set out_unit = (state_attr(outdoor_sensor, 'unit_of_measurement') if outdoor_sensor else tunit) or tunit %}
+              {% set ns.m = ns.m + item(outdoor_temp_item, num(out, 1), out_unit) | from_json %}
+              {% set dt = as_local(as_datetime(f.datetime)) if f.datetime is defined else now() %}
+              {% set delta = (dt.date() - now().date()).days %}
+              {% set dname = today_text if delta <= 0 else (tomorrow_text if delta == 1 else dt.strftime('%a %d')) %}
+              {% set ns.m = ns.m + item(day_item, dname, '') | from_json %}
+              {% set cur_cond = states(weather_entity) %}
+              {% set cond = cur_cond if delta <= 0 and cur_cond not in ['unknown', 'unavailable'] else (f.condition if f.condition is defined else cur_cond) %}
+              {% set ns.m = ns.m + item(condition_item, conditions_text.get(cond, cond | replace('-', ' ') | capitalize), '') | from_json %}
+              {% set ns.m = ns.m + item(max_temp_item, num(f.temperature if f.temperature is defined else none), tunit) | from_json %}
+              {% set ns.m = ns.m + item(min_temp_item, num(f.templow if f.templow is defined else none), tunit) | from_json %}
+              {% set wind = f.wind_speed if f.wind_speed is defined else (state_attr(weather_entity, 'wind_speed') if delta <= 0 else none) %}
+              {% set ns.m = ns.m + item(wind_item, num(wind), wunit) | from_json %}
+              {% if f.precipitation_probability is defined and is_number(f.precipitation_probability) and f.precipitation_probability | float > 0 %}
+                {% set rain = item(rain_item, num(f.precipitation_probability), '%') %}
+              {% elif f.precipitation is defined and is_number(f.precipitation) and f.precipitation | float > 0 %}
+                {% set rain = item(rain_item, num(f.precipitation, 1), punit) %}
+              {% else %}
+                {% set rain = item(rain_item, no_rain_text, '') %}
+              {% endif %}
+              {% set ns.m = ns.m + rain | from_json %}
+              {{ ns.m | to_json }}
+        - repeat:
+            for_each: "{{ messages }}"
+            sequence:
+              - action: mqtt.publish
+                data:
+                  topic: "{{ repeat.item.topic }}"
+                  payload: "{{ repeat.item.payload }}"
+                  retain: true
+        - if:
+            - condition: template
+              value_template: "{{ browsing }}"
+          then:
+            - variables:
+                deadline: "{{ as_timestamp(now()) + browse_timeout | int }}"
+                handled: false
+            - repeat:
+                until: "{{ handled }}"
+                sequence:
+                  - variables:
+                      rem: "{{ (deadline - as_timestamp(now())) | int }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ rem <= 0 }}"
+                    then:
+                      - variables:
+                          cmd: ""
+                          day: 0
+                          browsing: false
+                          handled: true
+                    else:
+                      - wait_for_trigger:
+                          - platform: mqtt
+                            topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/button/+/pushbutton"
+                        timeout:
+                          seconds: "{{ rem }}"
+                        continue_on_timeout: true
+                      - if:
+                          - condition: template
+                            value_template: "{{ wait.trigger is none }}"
+                        then:
+                          - variables:
+                              cmd: ""
+                              day: 0
+                              browsing: false
+                              handled: true
+                        else:
+                          - variables:
+                              wbtn: "{{ wait.trigger.topic.split('/')[-2] }}"
+                              wevt: >-
+                                {% set p = wait.trigger.payload_json if wait.trigger.payload_json is defined else none %}
+                                {{ (p.event_type if p is mapping and 'event_type' in p else wait.trigger.payload) | string | lower }}
+                          - if:
+                              - condition: template
+                                value_template: "{{ wbtn in my_buttons and wevt in press_events }}"
+                            then:
+                              - variables:
+                                  cmd: "{{ 'next' if wbtn == next_button | trim else 'prev' }}"
+                                  handled: true
+          else:
+            - variables:
+                done: true
