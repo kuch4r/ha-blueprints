@@ -242,6 +242,7 @@ action:
           - stop: Persistent notification removed
   - variables:
       idx: 0
+      shown_uid: ""
       cmd: >-
         {% if btn != '' and btn == next_button | trim %}next
         {%- elif btn != '' and btn == read_button | trim %}read
@@ -264,24 +265,30 @@ action:
               response_variable: resp
             - variables:
                 items: "{{ resp[todo_list]['items'] }}"
-                idx: "{{ [idx | int, [items | count - 1, 0] | max] | min }}"
+                target_item: >-
+                  {% if shown_uid != '' %}
+                    {% set matched = items | selectattr('uid', 'eq', shown_uid) | list %}
+                    {{ matched[0] if matched else none }}
+                  {% else %}
+                    {{ items[0] if items | count > 0 else none }}
+                  {% endif %}
             - if:
                 - condition: template
-                  value_template: "{{ cmd == 'read' and items | count > 0 }}"
+                  value_template: "{{ cmd == 'read' and target_item is mapping }}"
               then:
                 - action: todo.update_item
                   target:
                     entity_id: "{{ todo_list }}"
                   data:
-                    item: "{{ items[idx].uid }}"
+                    item: "{{ target_item.uid }}"
                     status: completed
                 - if:
                     - condition: template
-                      value_template: "{{ (items[idx].description | default('', true)).startswith('pn:') }}"
+                      value_template: "{{ (target_item.description | default('', true)).startswith('pn:') }}"
                   then:
                     - action: persistent_notification.dismiss
                       data:
-                        notification_id: "{{ items[idx].description[3:] }}"
+                        notification_id: "{{ target_item.description[3:] }}"
                 - action: todo.get_items
                   target:
                     entity_id: "{{ todo_list }}"
@@ -293,9 +300,16 @@ action:
             - variables:
                 idx: >-
                   {% set n = items | count %}
+                  {% set uids = items | map(attribute='uid') | list %}
                   {% if n == 0 %}0
-                  {%- elif cmd == 'next' %}{{ (idx | int + 1) % n }}
+                  {%- elif cmd == 'next' -%}
+                    {%- set cur = uids.index(shown_uid) if shown_uid in uids else 0 -%}
+                    {{ (cur + 1) % n }}
+                  {%- elif cmd != 'read' and shown_uid in uids -%}
+                    {{ uids.index(shown_uid) }}
                   {%- else %}{{ [idx | int, n - 1] | min }}{% endif %}
+            - variables:
+                shown_uid: "{{ items[idx | int].uid if items | count > 0 else '' }}"
         - variables:
             messages: >-
               {% set ns = namespace(m=[]) %}
@@ -355,6 +369,7 @@ action:
                   {%- elif wevt in press_events and wbtn != '' and wbtn == read_button | trim %}read
                   {%- endif %}
                 idx: "{{ idx if wait.trigger else 0 }}"
+                shown_uid: "{{ shown_uid if wait.trigger else '' }}"
                 browsing: "{{ wait.trigger is not none }}"
           else:
             - variables:
