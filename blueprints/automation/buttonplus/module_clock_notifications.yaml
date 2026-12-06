@@ -231,6 +231,8 @@ action:
             - condition: template
               value_template: "{{ todo_list != '' and mirror_persistent and pn_action in ['pn_upsert', 'pn_removed'] and pn_id != '' }}"
           then:
+            - variables:
+                pn_items: {}
             - action: todo.get_items
               target:
                 entity_id: "{{ todo_list }}"
@@ -279,8 +281,10 @@ action:
                 pn_text: ""
         - if:
             - condition: template
-              value_template: "{{ todo_list != '' }}"
+              value_template: "{{ todo_list != '' and states(todo_list) not in ['unavailable', 'unknown'] }}"
           then:
+            - variables:
+                resp: {}
             - action: todo.get_items
               target:
                 entity_id: "{{ todo_list }}"
@@ -319,6 +323,8 @@ action:
                     - action: persistent_notification.dismiss
                       data:
                         notification_id: "{{ target_item.description[3:] }}"
+                - variables:
+                    resp: {}
                 - action: todo.get_items
                   target:
                     entity_id: "{{ todo_list }}"
