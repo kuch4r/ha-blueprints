@@ -149,7 +149,7 @@ trigger_variables:
 trigger:
   - platform: mqtt
     id: button
-    topic: "{{ topic_prefix }}/{{ device_name }}/button/+/pushbutton"
+    topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/button/+/pushbutton"
   - platform: state
     id: refresh
     entity_id: !input climate_entity
@@ -177,7 +177,8 @@ variables:
   disabled_color: !input disabled_color
   window_color: !input window_color
   heating_color: !input heating_color
-  press_events: !input press_events
+  press_events_in: !input press_events
+  press_events: "{{ press_events_in | map('string') | map('lower') | list }}"
   base: "{{ topic_prefix | trim }}/{{ device_name | trim }}"
   my_buttons: "{{ [plus_button, minus_button, disable_button] | map('trim') | reject('eq', '') | list }}"
   btn: "{{ trigger.topic.split('/')[-2] if trigger.id == 'button' else '' }}"
@@ -192,99 +193,106 @@ condition:
     value_template: "{{ trigger.id != 'button' or (btn in my_buttons and evt in press_events) }}"
 
 action:
-  - choose:
-      - conditions: "{{ btn != '' and btn in [plus_button | trim, minus_button | trim] }}"
-        sequence:
-          - variables:
-              cur_target: "{{ state_attr(climate_entity, 'temperature') | float(none) }}"
-              cur_low: "{{ state_attr(climate_entity, 'target_temp_low') | float(none) }}"
-              cur_high: "{{ state_attr(climate_entity, 'target_temp_high') | float(none) }}"
-              delta: "{{ step | float if btn == plus_button | trim else -(step | float) }}"
-              lo: "{{ state_attr(climate_entity, 'min_temp') | float(-100) }}"
-              hi: "{{ state_attr(climate_entity, 'max_temp') | float(100) }}"
-          - choose:
-              - conditions: "{{ cur_target is not none }}"
-                sequence:
-                  - action: climate.set_temperature
-                    target:
-                      entity_id: "{{ climate_entity }}"
-                    data:
-                      temperature: >-
-                        {% set t = ((cur_target + delta) / step | float) | round(0) * step | float %}
-                        {{ [[t, lo] | max, hi] | min | round(2) }}
-              - conditions: "{{ cur_low is not none and cur_high is not none }}"
-                sequence:
-                  - action: climate.set_temperature
-                    target:
-                      entity_id: "{{ climate_entity }}"
-                    data:
-                      target_temp_low: >-
-                        {% set t = ((cur_low + delta) / step | float) | round(0) * step | float %}
-                        {{ [[t, lo] | max, hi] | min | round(2) }}
-                      target_temp_high: >-
-                        {% set t = ((cur_high + delta) / step | float) | round(0) * step | float %}
-                        {{ [[t, lo] | max, hi] | min | round(2) }}
-      - conditions: "{{ btn != '' and btn == disable_button | trim }}"
-        sequence:
-          - action: climate.set_hvac_mode
-            target:
-              entity_id: "{{ climate_entity }}"
-            data:
-              hvac_mode: "{{ on_hvac_mode if is_state(climate_entity, 'off') else 'off' }}"
-  - variables:
-      messages: >-
-        {% set ns = namespace(m=[], leds={}) %}
-        {% set is_off = is_state(climate_entity, 'off') %}
-        {% set cur = state_attr(climate_entity, 'current_temperature') %}
-        {% set tgt = state_attr(climate_entity, 'temperature') %}
-        {% set tgt_lo = state_attr(climate_entity, 'target_temp_low') %}
-        {% set tgt_hi = state_attr(climate_entity, 'target_temp_high') %}
-        {% set fmt = '%.1f' %}
-        {% if current_temp_item | trim %}
-          {% set path = base ~ '/displayitem/' ~ current_temp_item | trim %}
-          {% set ns.m = ns.m + [{'topic': path ~ '/value/set', 'payload': (fmt | format(cur | float)) if is_number(cur) else '--'},
-                                {'topic': path ~ '/unit/set', 'payload': unit}] %}
-        {% endif %}
-        {% if set_temp_item | trim %}
-          {% set path = base ~ '/displayitem/' ~ set_temp_item | trim %}
-          {% if is_off %}
-            {% set tgt_str = off_text %}
-          {% elif is_number(tgt) %}
-            {% set tgt_str = fmt | format(tgt | float) %}
-          {% elif is_number(tgt_lo) and is_number(tgt_hi) %}
-            {% set tgt_str = (fmt | format(tgt_lo | float)) ~ '-' ~ (fmt | format(tgt_hi | float)) %}
-          {% else %}
-            {% set tgt_str = '--' %}
-          {% endif %}
-          {% set ns.m = ns.m + [{'topic': path ~ '/value/set', 'payload': tgt_str},
-                                {'topic': path ~ '/unit/set', 'payload': '' if is_off else unit}] %}
-        {% endif %}
-        {% set window_open = window_sensors | select('is_state', 'on') | list | count > 0 %}
-        {% set hexc = '#%02x%02x%02x' %}
-        {% set heating = state_attr(climate_entity, 'hvac_action') == 'heating' %}
-        {% for b in [plus_button | trim, minus_button | trim] | reject('eq', '') %}
-          {% set ns.leds = dict(ns.leds, **{b: (hexc | format(heating_color[0], heating_color[1], heating_color[2])) if heating else '#000000'}) %}
-        {% endfor %}
-        {% if window_led_button | trim %}
-          {% set ns.leds = dict(ns.leds, **{window_led_button | trim: (hexc | format(window_color[0], window_color[1], window_color[2])) if window_open else '#000000'}) %}
-        {% endif %}
-        {% if disable_button | trim %}
-          {% set c = (hexc | format(disabled_color[0], disabled_color[1], disabled_color[2])) if is_off
-                     else ns.leds.get(disable_button | trim, '#000000') %}
-          {% set ns.leds = dict(ns.leds, **{disable_button | trim: c}) %}
-        {% endif %}
-        {% set sides = ['front', 'wall'] if led_side == 'both' else [led_side] %}
-        {% for b, c in ns.leds.items() %}
-          {% for s in sides %}
-            {% set ns.m = ns.m + [{'topic': base ~ '/button/' ~ b ~ '/led/' ~ s ~ '/rgb/set', 'payload': c}] %}
-          {% endfor %}
-        {% endfor %}
-        {{ ns.m | to_json }}
-  - repeat:
-      for_each: "{{ messages }}"
-      sequence:
-        - action: mqtt.publish
-          data:
-            topic: "{{ repeat.item.topic }}"
-            payload: "{{ repeat.item.payload }}"
-            retain: true
+  - if:
+      - condition: template
+        value_template: "{{ trigger.id == 'button' }}"
+    then:
+      - choose:
+          - conditions: "{{ btn != '' and btn in [plus_button | trim, minus_button | trim] }}"
+            sequence:
+              - variables:
+                  cur_target: "{{ state_attr(climate_entity, 'temperature') | float(none) }}"
+                  cur_low: "{{ state_attr(climate_entity, 'target_temp_low') | float(none) }}"
+                  cur_high: "{{ state_attr(climate_entity, 'target_temp_high') | float(none) }}"
+                  delta: "{{ step | float if btn == plus_button | trim else -(step | float) }}"
+                  lo: "{{ state_attr(climate_entity, 'min_temp') | float(-100) }}"
+                  hi: "{{ state_attr(climate_entity, 'max_temp') | float(100) }}"
+              - choose:
+                  - conditions: "{{ cur_target is not none }}"
+                    sequence:
+                      - action: climate.set_temperature
+                        target:
+                          entity_id: "{{ climate_entity }}"
+                        data:
+                          temperature: >-
+                            {% set t = ((cur_target + delta) / step | float) | round(0) * step | float %}
+                            {{ [[t, lo] | max, hi] | min | round(2) }}
+                  - conditions: "{{ cur_low is not none and cur_high is not none }}"
+                    sequence:
+                      - action: climate.set_temperature
+                        target:
+                          entity_id: "{{ climate_entity }}"
+                        data:
+                          target_temp_low: >-
+                            {% set t = ((cur_low + delta) / step | float) | round(0) * step | float %}
+                            {{ [[t, lo] | max, hi] | min | round(2) }}
+                          target_temp_high: >-
+                            {% set t = ((cur_high + delta) / step | float) | round(0) * step | float %}
+                            {{ [[t, lo] | max, hi] | min | round(2) }}
+          - conditions: "{{ btn != '' and btn == disable_button | trim }}"
+            sequence:
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: "{{ climate_entity }}"
+                data:
+                  hvac_mode: "{{ on_hvac_mode if is_state(climate_entity, 'off') else 'off' }}"
+    else:
+      - variables:
+          messages: >-
+            {% set ns = namespace(m=[], leds={}) %}
+            {% set is_off = is_state(climate_entity, 'off') %}
+            {% set cur = state_attr(climate_entity, 'current_temperature') %}
+            {% set tgt = state_attr(climate_entity, 'temperature') %}
+            {% set tgt_lo = state_attr(climate_entity, 'target_temp_low') %}
+            {% set tgt_hi = state_attr(climate_entity, 'target_temp_high') %}
+            {% set fmt = '%.1f' %}
+            {% if current_temp_item | trim %}
+              {% set path = base ~ '/displayitem/' ~ current_temp_item | trim %}
+              {% set ns.m = ns.m + [{'topic': path ~ '/value/set', 'payload': (fmt | format(cur | float)) if is_number(cur) else '--'},
+                                    {'topic': path ~ '/unit/set', 'payload': unit}] %}
+            {% endif %}
+            {% if set_temp_item | trim %}
+              {% set path = base ~ '/displayitem/' ~ set_temp_item | trim %}
+              {% if is_off %}
+                {% set tgt_str = off_text %}
+              {% elif is_number(tgt) %}
+                {% set tgt_str = fmt | format(tgt | float) %}
+              {% elif is_number(tgt_lo) and is_number(tgt_hi) %}
+                {% set tgt_str = (fmt | format(tgt_lo | float)) ~ '-' ~ (fmt | format(tgt_hi | float)) %}
+              {% else %}
+                {% set tgt_str = '--' %}
+              {% endif %}
+              {% set ns.m = ns.m + [{'topic': path ~ '/value/set', 'payload': tgt_str},
+                                    {'topic': path ~ '/unit/set', 'payload': '' if is_off else unit}] %}
+            {% endif %}
+            {% set window_open = window_sensors | select('is_state', 'on') | list | count > 0 %}
+            {% set hexc = '#%02x%02x%02x' %}
+            {% set heating = state_attr(climate_entity, 'hvac_action') == 'heating' %}
+            {% for b in [plus_button | trim, minus_button | trim] | reject('eq', '') %}
+              {% set ns.leds = dict(ns.leds, **{b: (hexc | format(heating_color[0], heating_color[1], heating_color[2])) if heating else '#000000'}) %}
+            {% endfor %}
+            {% if window_led_button | trim %}
+              {% set c = (hexc | format(window_color[0], window_color[1], window_color[2])) if window_open
+                         else ns.leds.get(window_led_button | trim, '#000000') %}
+              {% set ns.leds = dict(ns.leds, **{window_led_button | trim: c}) %}
+            {% endif %}
+            {% if disable_button | trim %}
+              {% set c = (hexc | format(disabled_color[0], disabled_color[1], disabled_color[2])) if is_off
+                         else ns.leds.get(disable_button | trim, '#000000') %}
+              {% set ns.leds = dict(ns.leds, **{disable_button | trim: c}) %}
+            {% endif %}
+            {% set sides = ['front', 'wall'] if led_side == 'both' else [led_side] %}
+            {% for b, c in ns.leds.items() %}
+              {% for s in sides %}
+                {% set ns.m = ns.m + [{'topic': base ~ '/button/' ~ b ~ '/led/' ~ s ~ '/rgb/set', 'payload': c}] %}
+              {% endfor %}
+            {% endfor %}
+            {{ ns.m | to_json }}
+      - repeat:
+          for_each: "{{ messages }}"
+          sequence:
+            - action: mqtt.publish
+              data:
+                topic: "{{ repeat.item.topic }}"
+                payload: "{{ repeat.item.payload }}"
+                retain: true

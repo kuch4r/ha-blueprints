@@ -152,7 +152,7 @@ trigger_variables:
 trigger:
   - platform: mqtt
     id: button
-    topic: "{{ topic_prefix }}/{{ device_name }}/button/+/pushbutton"
+    topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/button/+/pushbutton"
   - platform: time_pattern
     id: refresh
     minutes: "/1"
@@ -188,7 +188,8 @@ variables:
   led_side: !input led_side
   indicator_color: !input indicator_color
   browse_timeout: !input browse_timeout
-  press_events: !input press_events
+  press_events_in: !input press_events
+  press_events: "{{ press_events_in | map('string') | map('lower') | list }}"
   base: "{{ topic_prefix | trim }}/{{ device_name | trim }}"
   my_buttons: "{{ [next_button, read_button] | map('trim') | reject('eq', '') | list }}"
   btn: "{{ trigger.topic.split('/')[-2] if trigger.id == 'button' else '' }}"
@@ -236,9 +237,11 @@ action:
               data:
                 status: needs_action
               response_variable: pn_items
+              continue_on_error: true
             - variables:
+                pn_list: "{{ pn_items[todo_list]['items'] if pn_items is defined and pn_items and todo_list in pn_items else [] }}"
                 pn_uids: >-
-                  {{ pn_items[todo_list]['items']
+                  {{ pn_list
                      | selectattr('description', 'defined')
                      | selectattr('description', 'eq', 'pn:' ~ pn_id)
                      | map(attribute='uid') | list }}
@@ -284,8 +287,9 @@ action:
               data:
                 status: needs_action
               response_variable: resp
+              continue_on_error: true
             - variables:
-                items: "{{ resp[todo_list]['items'] }}"
+                items: "{{ resp[todo_list]['items'] if resp is defined and resp and todo_list in resp else [] }}"
                 target_item: >-
                   {% if shown_uid != '' %}
                     {% set ns = namespace(found=none) %}
@@ -321,8 +325,9 @@ action:
                   data:
                     status: needs_action
                   response_variable: resp
+                  continue_on_error: true
                 - variables:
-                    items: "{{ resp[todo_list]['items'] }}"
+                    items: "{{ resp[todo_list]['items'] if resp is defined and resp and todo_list in resp else [] }}"
             - variables:
                 idx: >-
                   {% set n = items | count %}
@@ -377,41 +382,85 @@ action:
             - condition: template
               value_template: "{{ browsing }}"
           then:
-            - wait_for_trigger:
-                - platform: mqtt
-                  id: button
-                  topic: "{{ topic_prefix }}/{{ device_name }}/button/+/pushbutton"
-                - platform: persistent_notification
-                  id: pn_upsert
-                  update_type: [added, updated]
-                - platform: persistent_notification
-                  id: pn_removed
-                  update_type: [removed]
-              timeout:
-                seconds: "{{ browse_timeout | int }}"
-              continue_on_timeout: true
             - variables:
-                wbtn: "{{ wait.trigger.topic.split('/')[-2] if wait.trigger and wait.trigger.id == 'button' else '' }}"
-                wevt: >-
-                  {% if wait.trigger and wait.trigger.id == 'button' %}
-                    {% set p = wait.trigger.payload_json if wait.trigger.payload_json is defined else none %}
-                    {{ (p.event_type if p is mapping and 'event_type' in p else wait.trigger.payload) | string | lower }}
-                  {% endif %}
-            - variables:
-                cmd: >-
-                  {% if wevt in press_events and wbtn != '' and wbtn == next_button | trim %}next
-                  {%- elif wevt in press_events and wbtn != '' and wbtn == read_button | trim %}read
-                  {%- endif %}
-                pn_action: "{{ wait.trigger.id if wait.trigger and wait.trigger.id in ['pn_upsert', 'pn_removed'] else '' }}"
-                pn_id: "{{ wait.trigger.notification.notification_id if wait.trigger and wait.trigger.id in ['pn_upsert', 'pn_removed'] else '' }}"
-                pn_text: >-
-                  {% if wait.trigger and wait.trigger.id == 'pn_upsert' %}
-                    {% set n = wait.trigger.notification %}
-                    {{ ((n.title ~ ': ') if n.title else '') ~ n.message }}
-                  {% endif %}
-                idx: "{{ idx if wait.trigger else 0 }}"
-                shown_uid: "{{ shown_uid if wait.trigger else '' }}"
-                browsing: "{{ wait.trigger is not none }}"
+                deadline: "{{ as_timestamp(now()) + browse_timeout | int }}"
+                handled: false
+            - repeat:
+                until: "{{ handled }}"
+                sequence:
+                  - variables:
+                      rem: "{{ (deadline - as_timestamp(now())) | int }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ rem <= 0 }}"
+                    then:
+                      - variables:
+                          cmd: ""
+                          pn_action: ""
+                          pn_id: ""
+                          pn_text: ""
+                          idx: 0
+                          shown_uid: ""
+                          browsing: false
+                          handled: true
+                    else:
+                      - wait_for_trigger:
+                          - platform: mqtt
+                            id: button
+                            topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/button/+/pushbutton"
+                          - platform: persistent_notification
+                            id: pn_upsert
+                            update_type: [added, updated]
+                          - platform: persistent_notification
+                            id: pn_removed
+                            update_type: [removed]
+                        timeout:
+                          seconds: "{{ rem }}"
+                        continue_on_timeout: true
+                      - choose:
+                          - conditions:
+                              - condition: template
+                                value_template: "{{ wait.trigger is none }}"
+                            sequence:
+                              - variables:
+                                  cmd: ""
+                                  pn_action: ""
+                                  pn_id: ""
+                                  pn_text: ""
+                                  idx: 0
+                                  shown_uid: ""
+                                  browsing: false
+                                  handled: true
+                          - conditions:
+                              - condition: template
+                                value_template: "{{ wait.trigger.id == 'button' }}"
+                            sequence:
+                              - variables:
+                                  wbtn: "{{ wait.trigger.topic.split('/')[-2] }}"
+                                  wevt: >-
+                                    {% set p = wait.trigger.payload_json if wait.trigger.payload_json is defined else none %}
+                                    {{ (p.event_type if p is mapping and 'event_type' in p else wait.trigger.payload) | string | lower }}
+                              - if:
+                                  - condition: template
+                                    value_template: "{{ wbtn in my_buttons and wevt in press_events }}"
+                                then:
+                                  - variables:
+                                      cmd: "{{ 'next' if wbtn == next_button | trim else 'read' }}"
+                                      pn_action: ""
+                                      pn_id: ""
+                                      pn_text: ""
+                                      handled: true
+                        default:
+                          - variables:
+                              cmd: ""
+                              pn_action: "{{ wait.trigger.id }}"
+                              pn_id: "{{ wait.trigger.notification.notification_id }}"
+                              pn_text: >-
+                                {% if wait.trigger.id == 'pn_upsert' %}
+                                  {% set n = wait.trigger.notification %}
+                                  {{ ((n.title ~ ': ') if n.title else '') ~ n.message }}
+                                {% endif %}
+                              handled: true
           else:
             - variables:
                 done: true

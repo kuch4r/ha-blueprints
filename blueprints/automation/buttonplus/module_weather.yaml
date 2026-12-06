@@ -143,7 +143,7 @@ trigger_variables:
 trigger:
   - platform: mqtt
     id: button
-    topic: "{{ topic_prefix }}/{{ device_name }}/button/+/pushbutton"
+    topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/button/+/pushbutton"
   - platform: state
     id: refresh
     entity_id: !input weather_entity
@@ -171,7 +171,8 @@ variables:
   prev_button: !input prev_button
   next_button: !input next_button
   browse_timeout: !input browse_timeout
-  press_events: !input press_events
+  press_events_in: !input press_events
+  press_events: "{{ press_events_in | map('string') | map('lower') | list }}"
   today_text: !input today_text
   tomorrow_text: !input tomorrow_text
   no_rain_text: !input no_rain_text
@@ -247,13 +248,14 @@ action:
               {% set delta = (dt.date() - now().date()).days %}
               {% set dname = today_text if delta <= 0 else (tomorrow_text if delta == 1 else dt.strftime('%a %d')) %}
               {% set ns.m = ns.m + item(day_item, dname, '') | from_json %}
-              {% set cond = f.condition if f.condition is defined else states(weather_entity) %}
+              {% set cur_cond = states(weather_entity) %}
+              {% set cond = cur_cond if day == 0 and cur_cond not in ['unknown', 'unavailable'] else (f.condition if f.condition is defined else cur_cond) %}
               {% set ns.m = ns.m + item(condition_item, conditions_text.get(cond, cond | replace('-', ' ') | capitalize), '') | from_json %}
               {% set ns.m = ns.m + item(max_temp_item, num(f.temperature if f.temperature is defined else none), tunit) | from_json %}
               {% set ns.m = ns.m + item(min_temp_item, num(f.templow if f.templow is defined else none), tunit) | from_json %}
               {% set wind = f.wind_speed if f.wind_speed is defined else (state_attr(weather_entity, 'wind_speed') if day == 0 else none) %}
               {% set ns.m = ns.m + item(wind_item, num(wind), wunit) | from_json %}
-              {% if f.precipitation_probability is defined and is_number(f.precipitation_probability) %}
+              {% if f.precipitation_probability is defined and is_number(f.precipitation_probability) and f.precipitation_probability | float > 0 %}
                 {% set rain = item(rain_item, num(f.precipitation_probability), '%') %}
               {% elif f.precipitation is defined and is_number(f.precipitation) and f.precipitation | float > 0 %}
                 {% set rain = item(rain_item, num(f.precipitation, 1), punit) %}
@@ -274,26 +276,52 @@ action:
             - condition: template
               value_template: "{{ browsing }}"
           then:
-            - wait_for_trigger:
-                - platform: mqtt
-                  topic: "{{ topic_prefix }}/{{ device_name }}/button/+/pushbutton"
-              timeout:
-                seconds: "{{ browse_timeout | int }}"
-              continue_on_timeout: true
             - variables:
-                wbtn: "{{ wait.trigger.topic.split('/')[-2] if wait.trigger else '' }}"
-                wevt: >-
-                  {% if wait.trigger %}
-                    {% set p = wait.trigger.payload_json if wait.trigger.payload_json is defined else none %}
-                    {{ (p.event_type if p is mapping and 'event_type' in p else wait.trigger.payload) | string | lower }}
-                  {% endif %}
-            - variables:
-                cmd: >-
-                  {% if wevt in press_events and wbtn != '' and wbtn == next_button | trim %}next
-                  {%- elif wevt in press_events and wbtn != '' and wbtn == prev_button | trim %}prev
-                  {%- endif %}
-                day: "{{ day if wait.trigger else 0 }}"
-                browsing: "{{ wait.trigger is not none }}"
+                deadline: "{{ as_timestamp(now()) + browse_timeout | int }}"
+                handled: false
+            - repeat:
+                until: "{{ handled }}"
+                sequence:
+                  - variables:
+                      rem: "{{ (deadline - as_timestamp(now())) | int }}"
+                  - if:
+                      - condition: template
+                        value_template: "{{ rem <= 0 }}"
+                    then:
+                      - variables:
+                          cmd: ""
+                          day: 0
+                          browsing: false
+                          handled: true
+                    else:
+                      - wait_for_trigger:
+                          - platform: mqtt
+                            topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/button/+/pushbutton"
+                        timeout:
+                          seconds: "{{ rem }}"
+                        continue_on_timeout: true
+                      - if:
+                          - condition: template
+                            value_template: "{{ wait.trigger is none }}"
+                        then:
+                          - variables:
+                              cmd: ""
+                              day: 0
+                              browsing: false
+                              handled: true
+                        else:
+                          - variables:
+                              wbtn: "{{ wait.trigger.topic.split('/')[-2] }}"
+                              wevt: >-
+                                {% set p = wait.trigger.payload_json if wait.trigger.payload_json is defined else none %}
+                                {{ (p.event_type if p is mapping and 'event_type' in p else wait.trigger.payload) | string | lower }}
+                          - if:
+                              - condition: template
+                                value_template: "{{ wbtn in my_buttons and wevt in press_events }}"
+                            then:
+                              - variables:
+                                  cmd: "{{ 'next' if wbtn == next_button | trim else 'prev' }}"
+                                  handled: true
           else:
             - variables:
                 done: true

@@ -111,7 +111,7 @@ blueprint:
           mode: box
     min_step:
       name: Minimum change
-      description: Ignore light-sensor driven changes smaller than this, to avoid constant small updates.
+      description: Ignore light-sensor driven changes smaller than this for display number entities, to avoid constant small updates.
       default: 5
       selector:
         number:
@@ -137,23 +137,38 @@ variables:
 
 trigger:
   - platform: time
+    id: time
     at: !input night_start
   - platform: time
+    id: time
     at: !input night_end
   - platform: state
+    id: sun
     entity_id: sun.sun
     to:
       - above_horizon
       - below_horizon
   - platform: homeassistant
+    id: start
     event: start
   - platform: state
+    id: display_back
     entity_id: !input displays
     from: "unavailable"
     for: "00:00:10"
   - platform: state
+    id: lux
     entity_id: !input light_sensor
     to: ~
+
+condition:
+  - condition: template
+    value_template: >-
+      {% set s = light_sensor if light_sensor is string else (light_sensor | first if light_sensor else '') %}
+      {{ trigger.id in ['start', 'display_back']
+         or (trigger.id == 'time' and night_mode == 'time')
+         or (trigger.id == 'lux' and night_mode == 'lux')
+         or (trigger.id == 'sun' and (night_mode == 'sun' or (night_mode == 'lux' and (not s or not is_number(states(s)))))) }}
 
 action:
   - variables:

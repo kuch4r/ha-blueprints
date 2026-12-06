@@ -92,7 +92,7 @@ trigger_variables:
 trigger:
   - platform: mqtt
     id: button
-    topic: "{{ topic_prefix }}/{{ device_name }}/button/+/pushbutton"
+    topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/button/+/pushbutton"
   - platform: state
     id: refresh
     entity_id: !input scenes
@@ -108,7 +108,8 @@ variables:
   scene_name_item: !input scene_name_item
   led_side: !input led_side
   active_color: !input active_color
-  press_events: !input press_events
+  press_events_in: !input press_events
+  press_events: "{{ press_events_in | map('string') | map('lower') | list }}"
   base: "{{ topic_prefix | trim }}/{{ device_name | trim }}"
   my_buttons: "{{ (scene_buttons + [cycle_button | trim]) | reject('eq', '') | list }}"
   btn: "{{ trigger.topic.split('/')[-2] if trigger.id == 'button' else '' }}"
@@ -166,7 +167,7 @@ action:
               {% endif %}
             {% endfor %}
             {% if scene_name_item | trim %}
-              {% set name = state_attr(scenes[active_index | int], 'friendly_name') if active_index | int >= 0 else '' %}
+              {% set name = (state_attr(scenes[active_index | int], 'friendly_name') | default('', true)) if active_index | int >= 0 else '' %}
               {% set ns.m = ns.m + [{'topic': base ~ '/displayitem/' ~ scene_name_item | trim ~ '/value/set', 'payload': name}] %}
             {% endif %}
             {{ ns.m | to_json }}
