@@ -1,30 +1,41 @@
 blueprint:
-  name: Button+ v2 - Display night dimming
+  name: Button+ - Core - Display brightness
   description: |
-    # Button+ v2 - Display night dimming
+    # Button+ - Core - Display brightness
 
     Dims the Button+ v2 displays at night and restores brightness in the morning,
     so the display doesn't light up the room while you sleep.
 
-    Select the Button+ brightness `number` entities (from the
-    [Button+ integration](https://github.com/koenhendriks/ha-button-plus), e.g.
-    `number.<device>_brightness_large_display` and
-    `number.<device>_brightness_mini_display`).
+    Brightness is published to `<prefix>/<device>/brightness/set` (Button+ firmware
+    2.x+ default topics). Optionally, also select brightness `number` entities
+    (e.g. from MQTT discovery or the legacy Button+ integration).
 
     Night is either a fixed time window or the period the sun is below the horizon.
     Alternatively, use an illuminance (lux) sensor: brightness then follows the
     room light, scaling between the night and day brightness (log scale).
     If the sensor is unavailable, it falls back to sun-based dimming.
     The correct brightness is also re-applied on Home Assistant start and when a
-    display comes back online (e.g. after a reboot or firmware update).
-  source_url: https://raw.githubusercontent.com/kuch4r/ha-blueprints/main/blueprints/automation/buttonplus_display_night_dimming/buttonplus_display_night_dimming.yaml
+    display entity comes back online (e.g. after a reboot or firmware update).
+  source_url: https://raw.githubusercontent.com/kuch4r/ha-blueprints/main/blueprints/automation/buttonplus/core_brightness.yaml
   domain: automation
   homeassistant:
-    min_version: 2024.10.0
+    min_version: 2025.4.0
   input:
+    device_name:
+      name: Button+ device name
+      description: Device name as used in its MQTT topics (`buttonplus/<device>/...`). Leave empty to only use the entities below.
+      default: ""
+      selector:
+        text: {}
+    topic_prefix:
+      name: MQTT topic prefix
+      default: buttonplus
+      selector:
+        text: {}
     displays:
-      name: Display brightness entities
-      description: Button+ brightness number entities (large display and/or mini displays).
+      name: Display brightness entities (optional)
+      description: Brightness number entities to set in addition to (or instead of) the MQTT topic.
+      default: []
       selector:
         entity:
           domain: number
@@ -111,6 +122,8 @@ blueprint:
 mode: restart
 
 variables:
+  device_name: !input device_name
+  topic_prefix: !input topic_prefix
   displays: !input displays
   day_brightness: !input day_brightness
   night_brightness: !input night_brightness
@@ -168,6 +181,15 @@ action:
           {% endif %}
           {{ night_brightness if is_night else day_brightness }}
         {% endif %}
+  - if:
+      - condition: template
+        value_template: "{{ device_name | trim != '' }}"
+    then:
+      - action: mqtt.publish
+        data:
+          topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/brightness/set"
+          payload: "{{ target_brightness | int }}"
+          retain: true
   - repeat:
       for_each: "{{ displays }}"
       sequence:

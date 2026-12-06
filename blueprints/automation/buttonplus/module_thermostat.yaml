@@ -1,0 +1,255 @@
+blueprint:
+  name: Button+ - Module - Thermostat
+  description: |
+    # Button+ - Module - Thermostat
+
+    Shows the current and set temperature of a `climate` entity on Button+ display
+    items. Buttons raise/lower the set temperature and enable/disable heating.
+    The disable button LED is red while the thermostat is off, and a (window)
+    indicator LED turns blue while any of the selected window sensors is open.
+
+    Uses the Button+ firmware 2.x+ default MQTT topics under `<prefix>/<device>/`.
+    Leave any display item or button empty to not use it. Display item IDs are the
+    item numbers from the Button+ display configuration; button IDs are
+    `<button>-<page>` (e.g. `6-1`). The display module has no LEDs, so LED
+    indicators must be on bar buttons.
+  source_url: https://raw.githubusercontent.com/kuch4r/ha-blueprints/main/blueprints/automation/buttonplus/module_thermostat.yaml
+  domain: automation
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    device_section:
+      name: Button+ device
+      input:
+        device_name:
+          name: Button+ device name
+          description: Device name as used in its MQTT topics (`buttonplus/<device>/...`).
+          selector:
+            text: {}
+        topic_prefix:
+          name: MQTT topic prefix
+          default: buttonplus
+          selector:
+            text: {}
+    entities_section:
+      name: Entities
+      input:
+        climate_entity:
+          name: Thermostat
+          selector:
+            entity:
+              domain: climate
+        window_sensors:
+          name: Window sensors (optional)
+          default: []
+          selector:
+            entity:
+              domain: binary_sensor
+              multiple: true
+        on_hvac_mode:
+          name: HVAC mode when enabled
+          default: heat
+          selector:
+            select:
+              options: [heat, cool, heat_cool, auto]
+        step:
+          name: Temperature step
+          default: 0.5
+          selector:
+            number:
+              min: 0.1
+              max: 5
+              step: 0.1
+        unit:
+          name: Temperature unit shown
+          default: "°C"
+          selector:
+            text: {}
+    display_section:
+      name: Display items
+      input:
+        current_temp_item:
+          name: Current temperature item
+          default: ""
+          selector:
+            text: {}
+        set_temp_item:
+          name: Set temperature item
+          default: ""
+          selector:
+            text: {}
+        off_text:
+          name: Set temperature text when disabled
+          default: "OFF"
+          selector:
+            text: {}
+    buttons_section:
+      name: Buttons and LEDs
+      input:
+        plus_button:
+          name: "+ button"
+          default: ""
+          selector:
+            text: {}
+        minus_button:
+          name: "- button"
+          default: ""
+          selector:
+            text: {}
+        disable_button:
+          name: Disable/enable button (red LED when disabled)
+          default: ""
+          selector:
+            text: {}
+        window_led_button:
+          name: Window indicator button (blue LED when a window is open)
+          default: ""
+          selector:
+            text: {}
+        led_side:
+          name: LED to use
+          default: front
+          selector:
+            select:
+              options: [front, wall, both]
+        disabled_color:
+          name: Disabled LED color
+          default: [255, 0, 0]
+          selector:
+            color_rgb: {}
+        window_color:
+          name: Window open LED color
+          default: [0, 0, 255]
+          selector:
+            color_rgb: {}
+    advanced_section:
+      name: Advanced
+      collapsed: true
+      input:
+        press_events:
+          name: Button press event types
+          description: "`event_type` values (from the pushbutton topic payload) treated as a press."
+          default: [click, shortpress, short_press, single]
+          selector:
+            text:
+              multiple: true
+
+mode: queued
+max: 10
+
+trigger_variables:
+  topic_prefix: !input topic_prefix
+  device_name: !input device_name
+
+trigger:
+  - platform: mqtt
+    id: button
+    topic: "{{ topic_prefix }}/{{ device_name }}/button/+/pushbutton"
+  - platform: state
+    id: refresh
+    entity_id: !input climate_entity
+  - platform: state
+    id: refresh
+    entity_id: !input window_sensors
+  - platform: homeassistant
+    id: refresh
+    event: start
+
+variables:
+  climate_entity: !input climate_entity
+  window_sensors: !input window_sensors
+  on_hvac_mode: !input on_hvac_mode
+  step: !input step
+  unit: !input unit
+  current_temp_item: !input current_temp_item
+  set_temp_item: !input set_temp_item
+  off_text: !input off_text
+  plus_button: !input plus_button
+  minus_button: !input minus_button
+  disable_button: !input disable_button
+  window_led_button: !input window_led_button
+  led_side: !input led_side
+  disabled_color: !input disabled_color
+  window_color: !input window_color
+  press_events: !input press_events
+  base: "{{ topic_prefix | trim }}/{{ device_name | trim }}"
+  my_buttons: "{{ [plus_button, minus_button, disable_button] | map('trim') | reject('eq', '') | list }}"
+  btn: "{{ trigger.topic.split('/')[-2] if trigger.id == 'button' else '' }}"
+  evt: >-
+    {% if trigger.id == 'button' %}
+      {% set p = trigger.payload_json if trigger.payload_json is defined else none %}
+      {{ (p.event_type if p is mapping and 'event_type' in p else trigger.payload) | string | lower }}
+    {% endif %}
+
+condition:
+  - condition: template
+    value_template: "{{ trigger.id != 'button' or (btn in my_buttons and evt in press_events) }}"
+
+action:
+  - choose:
+      - conditions: "{{ btn != '' and btn in [plus_button | trim, minus_button | trim] }}"
+        sequence:
+          - variables:
+              cur_target: "{{ state_attr(climate_entity, 'temperature') | float(none) }}"
+          - condition: template
+            value_template: "{{ cur_target is not none }}"
+          - action: climate.set_temperature
+            target:
+              entity_id: "{{ climate_entity }}"
+            data:
+              temperature: >-
+                {% set d = step | float if btn == plus_button | trim else -(step | float) %}
+                {% set t = ((cur_target + d) / step | float) | round(0) * step | float %}
+                {% set lo = state_attr(climate_entity, 'min_temp') | float(-100) %}
+                {% set hi = state_attr(climate_entity, 'max_temp') | float(100) %}
+                {{ [[t, lo] | max, hi] | min | round(2) }}
+      - conditions: "{{ btn != '' and btn == disable_button | trim }}"
+        sequence:
+          - action: climate.set_hvac_mode
+            target:
+              entity_id: "{{ climate_entity }}"
+            data:
+              hvac_mode: "{{ on_hvac_mode if is_state(climate_entity, 'off') else 'off' }}"
+  - variables:
+      messages: >-
+        {% set ns = namespace(m=[]) %}
+        {% set is_off = is_state(climate_entity, 'off') %}
+        {% set cur = state_attr(climate_entity, 'current_temperature') %}
+        {% set tgt = state_attr(climate_entity, 'temperature') %}
+        {% set fmt = '%.1f' %}
+        {% if current_temp_item | trim %}
+          {% set path = base ~ '/displayitem/' ~ current_temp_item | trim %}
+          {% set ns.m = ns.m + [{'topic': path ~ '/value/set', 'payload': (fmt | format(cur | float)) if is_number(cur) else '--'},
+                                {'topic': path ~ '/unit/set', 'payload': unit}] %}
+        {% endif %}
+        {% if set_temp_item | trim %}
+          {% set path = base ~ '/displayitem/' ~ set_temp_item | trim %}
+          {% set ns.m = ns.m + [{'topic': path ~ '/value/set', 'payload': off_text if is_off else ((fmt | format(tgt | float)) if is_number(tgt) else '--')},
+                                {'topic': path ~ '/unit/set', 'payload': '' if is_off else unit}] %}
+        {% endif %}
+        {% set window_open = window_sensors | select('is_state', 'on') | list | count > 0 %}
+        {% set hexc = '#%02x%02x%02x' %}
+        {% set leds = {} %}
+        {% if window_led_button | trim %}
+          {% set leds = dict(leds, **{window_led_button | trim: (hexc | format(window_color[0], window_color[1], window_color[2])) if window_open else '#000000'}) %}
+        {% endif %}
+        {% if disable_button | trim %}
+          {% set c = (hexc | format(disabled_color[0], disabled_color[1], disabled_color[2])) if is_off
+                     else leds.get(disable_button | trim, '#000000') %}
+          {% set leds = dict(leds, **{disable_button | trim: c}) %}
+        {% endif %}
+        {% set sides = ['front', 'wall'] if led_side == 'both' else [led_side] %}
+        {% for b, c in leds.items() %}
+          {% for s in sides %}
+            {% set ns.m = ns.m + [{'topic': base ~ '/button/' ~ b ~ '/led/' ~ s ~ '/rgb/set', 'payload': c}] %}
+          {% endfor %}
+        {% endfor %}
+        {{ ns.m | to_json }}
+  - repeat:
+      for_each: "{{ messages }}"
+      sequence:
+        - action: mqtt.publish
+          data:
+            topic: "{{ repeat.item.topic }}"
+            payload: "{{ repeat.item.payload }}"
+            retain: true

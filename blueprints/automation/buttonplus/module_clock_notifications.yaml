@@ -1,0 +1,361 @@
+blueprint:
+  name: Button+ - Module - Clock and notifications
+  description: |
+    # Button+ - Module - Clock and notifications
+
+    Shows the time and date on Button+ display items, and notifications from a
+    to-do list (e.g. a Local To-do list named "Button+ notifications").
+    Unread (not completed) items light the indicator LEDs (wall, yellow).
+    The "next" button steps through notifications, the "read" button marks the
+    shown one as completed. After a few seconds without presses it returns to the
+    first notification.
+
+    Optionally mirrors Home Assistant persistent notifications into the to-do list;
+    marking such an item read also dismisses the persistent notification.
+    Other automations can add notifications with `todo.add_item`.
+
+    Uses the Button+ firmware 2.x+ default MQTT topics under `<prefix>/<device>/`.
+    Leave any display item or button empty to not use it. Button IDs are
+    `<button>-<page>` (e.g. `6-1`).
+  source_url: https://raw.githubusercontent.com/kuch4r/ha-blueprints/main/blueprints/automation/buttonplus/module_clock_notifications.yaml
+  domain: automation
+  homeassistant:
+    min_version: 2025.4.0
+  input:
+    device_section:
+      name: Button+ device
+      input:
+        device_name:
+          name: Button+ device name
+          description: Device name as used in its MQTT topics (`buttonplus/<device>/...`).
+          selector:
+            text: {}
+        topic_prefix:
+          name: MQTT topic prefix
+          default: buttonplus
+          selector:
+            text: {}
+    clock_section:
+      name: Clock
+      input:
+        time_item:
+          name: Time display item
+          default: ""
+          selector:
+            text: {}
+        time_format:
+          name: Time format
+          default: "%H:%M"
+          selector:
+            text: {}
+        date_item:
+          name: Date display item
+          default: ""
+          selector:
+            text: {}
+        date_format:
+          name: Date format
+          default: "%a %d %b"
+          selector:
+            text: {}
+    notifications_section:
+      name: Notifications
+      input:
+        todo_list:
+          name: Notifications to-do list (optional)
+          default: []
+          selector:
+            entity:
+              domain: todo
+        mirror_persistent:
+          name: Mirror Home Assistant persistent notifications into the list
+          default: false
+          selector:
+            boolean: {}
+        text_item:
+          name: Notification text display item
+          default: ""
+          selector:
+            text: {}
+        counter_item:
+          name: Notification counter display item (e.g. 1/3)
+          default: ""
+          selector:
+            text: {}
+        empty_text:
+          name: Text when there are no notifications
+          default: ""
+          selector:
+            text: {}
+        max_length:
+          name: Max notification text length
+          default: 60
+          selector:
+            number:
+              min: 10
+              max: 255
+        next_button:
+          name: Next notification button
+          default: ""
+          selector:
+            text: {}
+        read_button:
+          name: Mark as read button
+          default: ""
+          selector:
+            text: {}
+        indicator_buttons:
+          name: Indicator LED buttons
+          description: Buttons whose LED lights up while there are unread notifications.
+          default: []
+          selector:
+            text:
+              multiple: true
+        led_side:
+          name: Indicator LED to use
+          default: wall
+          selector:
+            select:
+              options: [front, wall, both]
+        indicator_color:
+          name: Indicator LED color
+          default: [255, 200, 0]
+          selector:
+            color_rgb: {}
+        browse_timeout:
+          name: Return to first notification after
+          default: 30
+          selector:
+            number:
+              min: 5
+              max: 300
+              unit_of_measurement: s
+    advanced_section:
+      name: Advanced
+      collapsed: true
+      input:
+        press_events:
+          name: Button press event types
+          description: "`event_type` values (from the pushbutton topic payload) treated as a press."
+          default: [click, shortpress, short_press, single]
+          selector:
+            text:
+              multiple: true
+
+mode: single
+max_exceeded: silent
+
+trigger_variables:
+  topic_prefix: !input topic_prefix
+  device_name: !input device_name
+
+trigger:
+  - platform: mqtt
+    id: button
+    topic: "{{ topic_prefix }}/{{ device_name }}/button/+/pushbutton"
+  - platform: time_pattern
+    id: refresh
+    minutes: "/1"
+  - platform: state
+    id: refresh
+    entity_id: !input todo_list
+  - platform: persistent_notification
+    id: pn_added
+    update_type: [added]
+  - platform: persistent_notification
+    id: pn_removed
+    update_type: [removed]
+  - platform: homeassistant
+    id: refresh
+    event: start
+
+variables:
+  time_item: !input time_item
+  time_format: !input time_format
+  date_item: !input date_item
+  date_format: !input date_format
+  todo_in: !input todo_list
+  todo_list: "{{ todo_in if todo_in is string else (todo_in | first if todo_in else '') }}"
+  mirror_persistent: !input mirror_persistent
+  text_item: !input text_item
+  counter_item: !input counter_item
+  empty_text: !input empty_text
+  max_length: !input max_length
+  next_button: !input next_button
+  read_button: !input read_button
+  indicator_in: !input indicator_buttons
+  indicator_buttons: "{{ indicator_in | map('trim') | reject('eq', '') | list }}"
+  led_side: !input led_side
+  indicator_color: !input indicator_color
+  browse_timeout: !input browse_timeout
+  press_events: !input press_events
+  base: "{{ topic_prefix | trim }}/{{ device_name | trim }}"
+  my_buttons: "{{ [next_button, read_button] | map('trim') | reject('eq', '') | list }}"
+  btn: "{{ trigger.topic.split('/')[-2] if trigger.id == 'button' else '' }}"
+  evt: >-
+    {% if trigger.id == 'button' %}
+      {% set p = trigger.payload_json if trigger.payload_json is defined else none %}
+      {{ (p.event_type if p is mapping and 'event_type' in p else trigger.payload) | string | lower }}
+    {% endif %}
+
+condition:
+  - condition: template
+    value_template: >-
+      {{ (trigger.id == 'button' and btn in my_buttons and evt in press_events)
+         or trigger.id == 'refresh'
+         or (trigger.id in ['pn_added', 'pn_removed'] and mirror_persistent and todo_list != '') }}
+
+action:
+  - choose:
+      - conditions: "{{ trigger.id == 'pn_added' }}"
+        sequence:
+          - action: todo.add_item
+            target:
+              entity_id: "{{ todo_list }}"
+            data:
+              item: >-
+                {% set n = trigger.notification %}
+                {{ ((n.title ~ ': ') if n.title else '') ~ n.message }}
+              description: "pn:{{ trigger.notification.notification_id }}"
+          - stop: Mirrored persistent notification
+      - conditions: "{{ trigger.id == 'pn_removed' }}"
+        sequence:
+          - action: todo.get_items
+            target:
+              entity_id: "{{ todo_list }}"
+            data:
+              status: needs_action
+            response_variable: pn_items
+          - repeat:
+              for_each: >-
+                {{ pn_items[todo_list]['items']
+                   | selectattr('description', 'defined')
+                   | selectattr('description', 'eq', 'pn:' ~ trigger.notification.notification_id)
+                   | map(attribute='uid') | list }}
+              sequence:
+                - action: todo.update_item
+                  target:
+                    entity_id: "{{ todo_list }}"
+                  data:
+                    item: "{{ repeat.item }}"
+                    status: completed
+          - stop: Persistent notification removed
+  - variables:
+      idx: 0
+      cmd: >-
+        {% if btn != '' and btn == next_button | trim %}next
+        {%- elif btn != '' and btn == read_button | trim %}read
+        {%- endif %}
+      browsing: "{{ cmd != '' }}"
+      done: false
+      items: []
+  - repeat:
+      until: "{{ done }}"
+      sequence:
+        - if:
+            - condition: template
+              value_template: "{{ todo_list != '' }}"
+          then:
+            - action: todo.get_items
+              target:
+                entity_id: "{{ todo_list }}"
+              data:
+                status: needs_action
+              response_variable: resp
+            - variables:
+                items: "{{ resp[todo_list]['items'] }}"
+                idx: "{{ [idx | int, [items | count - 1, 0] | max] | min }}"
+            - if:
+                - condition: template
+                  value_template: "{{ cmd == 'read' and items | count > 0 }}"
+              then:
+                - action: todo.update_item
+                  target:
+                    entity_id: "{{ todo_list }}"
+                  data:
+                    item: "{{ items[idx].uid }}"
+                    status: completed
+                - if:
+                    - condition: template
+                      value_template: "{{ (items[idx].description | default('', true)).startswith('pn:') }}"
+                  then:
+                    - action: persistent_notification.dismiss
+                      data:
+                        notification_id: "{{ items[idx].description[3:] }}"
+                - action: todo.get_items
+                  target:
+                    entity_id: "{{ todo_list }}"
+                  data:
+                    status: needs_action
+                  response_variable: resp
+                - variables:
+                    items: "{{ resp[todo_list]['items'] }}"
+            - variables:
+                idx: >-
+                  {% set n = items | count %}
+                  {% if n == 0 %}0
+                  {%- elif cmd == 'next' %}{{ (idx | int + 1) % n }}
+                  {%- else %}{{ [idx | int, n - 1] | min }}{% endif %}
+        - variables:
+            messages: >-
+              {% set ns = namespace(m=[]) %}
+              {% if time_item | trim %}
+                {% set ns.m = ns.m + [{'topic': base ~ '/displayitem/' ~ time_item | trim ~ '/value/set', 'payload': now().strftime(time_format)}] %}
+              {% endif %}
+              {% if date_item | trim %}
+                {% set ns.m = ns.m + [{'topic': base ~ '/displayitem/' ~ date_item | trim ~ '/value/set', 'payload': now().strftime(date_format)}] %}
+              {% endif %}
+              {% if todo_list %}
+                {% set n = items | count %}
+                {% if text_item | trim %}
+                  {% set txt = items[idx | int].summary | truncate(max_length | int, true, '…', 0) if n > 0 else empty_text %}
+                  {% set ns.m = ns.m + [{'topic': base ~ '/displayitem/' ~ text_item | trim ~ '/value/set', 'payload': txt}] %}
+                {% endif %}
+                {% if counter_item | trim %}
+                  {% set ns.m = ns.m + [{'topic': base ~ '/displayitem/' ~ counter_item | trim ~ '/value/set',
+                                         'payload': ((idx | int + 1) ~ '/' ~ n) if n > 0 else '0'}] %}
+                {% endif %}
+                {% set c = ('#%02x%02x%02x' | format(indicator_color[0], indicator_color[1], indicator_color[2])) if n > 0 else '#000000' %}
+                {% set sides = ['front', 'wall'] if led_side == 'both' else [led_side] %}
+                {% for b in indicator_buttons %}
+                  {% for s in sides %}
+                    {% set ns.m = ns.m + [{'topic': base ~ '/button/' ~ b ~ '/led/' ~ s ~ '/rgb/set', 'payload': c}] %}
+                  {% endfor %}
+                {% endfor %}
+              {% endif %}
+              {{ ns.m | to_json }}
+        - repeat:
+            for_each: "{{ messages }}"
+            sequence:
+              - action: mqtt.publish
+                data:
+                  topic: "{{ repeat.item.topic }}"
+                  payload: "{{ repeat.item.payload }}"
+                  retain: true
+        - if:
+            - condition: template
+              value_template: "{{ browsing }}"
+          then:
+            - wait_for_trigger:
+                - platform: mqtt
+                  topic: "{{ topic_prefix }}/{{ device_name }}/button/+/pushbutton"
+              timeout:
+                seconds: "{{ browse_timeout | int }}"
+              continue_on_timeout: true
+            - variables:
+                wbtn: "{{ wait.trigger.topic.split('/')[-2] if wait.trigger else '' }}"
+                wevt: >-
+                  {% if wait.trigger %}
+                    {% set p = wait.trigger.payload_json if wait.trigger.payload_json is defined else none %}
+                    {{ (p.event_type if p is mapping and 'event_type' in p else wait.trigger.payload) | string | lower }}
+                  {% endif %}
+            - variables:
+                cmd: >-
+                  {% if wevt in press_events and wbtn != '' and wbtn == next_button | trim %}next
+                  {%- elif wevt in press_events and wbtn != '' and wbtn == read_button | trim %}read
+                  {%- endif %}
+                idx: "{{ idx if wait.trigger else 0 }}"
+                browsing: "{{ wait.trigger is not none }}"
+          else:
+            - variables:
+                done: true
