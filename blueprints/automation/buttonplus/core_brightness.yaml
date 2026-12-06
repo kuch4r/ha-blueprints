@@ -1,141 +1,175 @@
 blueprint:
-  name: Button+ - Core - Display brightness
+  name: Button+ - Core - Display brightness and pages
   description: |
-    # Button+ - Core - Display brightness
+    # Button+ - Core - Display brightness and pages
 
-    Dims the Button+ v2 displays at night and restores brightness in the morning,
-    so the display doesn't light up the room while you sleep.
+    Core blueprint for Button+ v2 displays:
+    1. **Night dimming:** dims the display at night and restores brightness in the
+       morning (fixed times, sun, or an illuminance/lux sensor on a log scale).
+       Brightness is published to `<prefix>/<device>/brightness/set` and/or
+       selected brightness `number` entities.
+    2. **Page switching:** uses display (or bar) buttons to switch between
+       Button+ pages (e.g. one page per module) via `<prefix>/<device>/page/set`.
+       Enter the button number (e.g. `1`, without `-<page>`) so the same button
+       switches pages from every page, or a full `<button>-<page>` ID to only
+       switch from one page.
 
-    Brightness is published to `<prefix>/<device>/brightness/set` (Button+ firmware
-    2.x+ default topics). Optionally, also select brightness `number` entities
-    (e.g. from MQTT discovery or the legacy Button+ integration).
-
-    Night is either a fixed time window or the period the sun is below the horizon.
-    Alternatively, use an illuminance (lux) sensor: brightness then follows the
-    room light, scaling between the night and day brightness (log scale).
-    If the sensor is unavailable, it falls back to sun-based dimming.
-    The correct brightness is also re-applied on Home Assistant start and when a
-    display entity comes back online (e.g. after a reboot or firmware update).
+    Requires Button+ firmware 2.x+ default MQTT topics.
   source_url: https://raw.githubusercontent.com/kuch4r/ha-blueprints/main/blueprints/automation/buttonplus/core_brightness.yaml
   domain: automation
   homeassistant:
     min_version: 2025.4.0
   input:
-    device_name:
-      name: Button+ device name
-      description: Device name as used in its MQTT topics (`buttonplus/<device>/...`). Leave empty to only use the entities below.
-      default: ""
-      selector:
-        text: {}
-    topic_prefix:
-      name: MQTT topic prefix
-      default: buttonplus
-      selector:
-        text: {}
-    displays:
-      name: Display brightness entities (optional)
-      description: Brightness number entities to set in addition to (or instead of) the MQTT topic.
-      default: []
-      selector:
-        entity:
-          domain: number
-          multiple: true
-    day_brightness:
-      name: Day brightness
-      default: 80
-      selector:
-        number:
-          min: 0
-          max: 100
-          unit_of_measurement: "%"
-    night_brightness:
-      name: Night brightness
-      description: Use 0 to switch the display backlight off at night.
-      default: 5
-      selector:
-        number:
-          min: 0
-          max: 100
-          unit_of_measurement: "%"
-    night_mode:
-      name: Night is defined by
-      default: time
-      selector:
-        select:
-          options:
-            - label: Fixed times
-              value: time
-            - label: Sun (sunset to sunrise)
-              value: sun
-            - label: Light sensor (follow room light)
-              value: lux
-    night_start:
-      name: Night start
-      description: Used when "Fixed times" is selected.
-      default: "22:00:00"
-      selector:
-        time: {}
-    night_end:
-      name: Night end
-      description: Used when "Fixed times" is selected.
-      default: "07:00:00"
-      selector:
-        time: {}
-    light_sensor:
-      name: Light sensor
-      description: Illuminance sensor, used when "Light sensor" is selected.
-      default: []
-      selector:
-        entity:
-          domain: sensor
-          device_class: illuminance
-    dark_lux:
-      name: Dark level
-      description: At or below this lux the night brightness is used.
-      default: 5
-      selector:
-        number:
-          min: 0
-          max: 1000
-          unit_of_measurement: lx
-          mode: box
-    bright_lux:
-      name: Bright level
-      description: At or above this lux the day brightness is used.
-      default: 200
-      selector:
-        number:
-          min: 1
-          max: 100000
-          unit_of_measurement: lx
-          mode: box
-    min_step:
-      name: Minimum change
-      description: Ignore light-sensor driven changes smaller than this for display number entities, to avoid constant small updates.
-      default: 5
-      selector:
-        number:
-          min: 0
-          max: 50
-          unit_of_measurement: "%"
+    device_section:
+      name: Button+ device
+      input:
+        device_name:
+          name: Button+ device name
+          description: Device name as used in its MQTT topics (`buttonplus/<device>/...`). Leave empty to only use brightness entities below.
+          default: ""
+          selector:
+            text: {}
+        topic_prefix:
+          name: MQTT topic prefix
+          default: buttonplus
+          selector:
+            text: {}
+    brightness_section:
+      name: Brightness
+      input:
+        displays:
+          name: Display brightness entities (optional)
+          description: Brightness number entities to set in addition to (or instead of) the MQTT topic.
+          default: []
+          selector:
+            entity:
+              domain: number
+              multiple: true
+        day_brightness:
+          name: Day brightness
+          default: 80
+          selector:
+            number:
+              min: 0
+              max: 100
+              unit_of_measurement: "%"
+        night_brightness:
+          name: Night brightness
+          description: Use 0 to switch the display backlight off at night.
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 100
+              unit_of_measurement: "%"
+        night_mode:
+          name: Night is defined by
+          default: time
+          selector:
+            select:
+              options:
+                - label: Fixed times
+                  value: time
+                - label: Sun (sunset to sunrise)
+                  value: sun
+                - label: Light sensor (follow room light)
+                  value: lux
+        night_start:
+          name: Night start
+          description: Used when "Fixed times" is selected.
+          default: "22:00:00"
+          selector:
+            time: {}
+        night_end:
+          name: Night end
+          description: Used when "Fixed times" is selected.
+          default: "07:00:00"
+          selector:
+            time: {}
+        light_sensor:
+          name: Light sensor
+          description: Illuminance sensor, used when "Light sensor" is selected.
+          default: []
+          selector:
+            entity:
+              domain: sensor
+              device_class: illuminance
+        dark_lux:
+          name: Dark level
+          description: At or below this lux the night brightness is used.
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 1000
+              unit_of_measurement: lx
+              mode: box
+        bright_lux:
+          name: Bright level
+          description: At or above this lux the day brightness is used.
+          default: 200
+          selector:
+            number:
+              min: 1
+              max: 100000
+              unit_of_measurement: lx
+              mode: box
+        min_step:
+          name: Minimum change
+          description: Ignore light-sensor driven changes smaller than this for display number entities, to avoid constant small updates.
+          default: 5
+          selector:
+            number:
+              min: 0
+              max: 50
+              unit_of_measurement: "%"
+    pages_section:
+      name: Page switching
+      input:
+        pages:
+          name: Pages to switch between
+          description: Button+ page numbers active on this display (e.g. one page per module).
+          default: ["1", "2"]
+          selector:
+            select:
+              options: ["1", "2", "3", "4"]
+              multiple: true
+              custom_value: true
+        next_page_button:
+          name: Next page button (optional)
+          description: Physical button number (e.g. `1`) to advance to the next page from any page, or `<button>-<page>`. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+        prev_page_button:
+          name: Previous page button (optional)
+          description: Physical button number (e.g. `0`) to go to the previous page from any page, or `<button>-<page>`. Leave empty to disable.
+          default: ""
+          selector:
+            text: {}
+    advanced_section:
+      name: Advanced
+      collapsed: true
+      input:
+        press_events:
+          name: Button press event types
+          description: "`event_type` values (from the pushbutton topic payload) treated as a press."
+          default: [click, shortpress, short_press, single]
+          selector:
+            text:
+              multiple: true
 
-mode: restart
+mode: queued
+max: 10
 
-variables:
-  device_name: !input device_name
+trigger_variables:
   topic_prefix: !input topic_prefix
-  displays: !input displays
-  day_brightness: !input day_brightness
-  night_brightness: !input night_brightness
-  night_mode: !input night_mode
-  night_start: !input night_start
-  night_end: !input night_end
-  light_sensor: !input light_sensor
-  dark_lux: !input dark_lux
-  bright_lux: !input bright_lux
-  min_step: !input min_step
+  device_name: !input device_name
 
 trigger:
+  - platform: mqtt
+    id: button
+    topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/button/+/pushbutton"
   - platform: time
     id: time
     at: !input night_start
@@ -161,66 +195,118 @@ trigger:
     entity_id: !input light_sensor
     to: ~
 
+variables:
+  displays: !input displays
+  day_brightness: !input day_brightness
+  night_brightness: !input night_brightness
+  night_mode: !input night_mode
+  night_start: !input night_start
+  night_end: !input night_end
+  light_sensor: !input light_sensor
+  dark_lux: !input dark_lux
+  bright_lux: !input bright_lux
+  min_step: !input min_step
+  pages_in: !input pages
+  page_list: "{{ pages_in | map('string') | map('trim') | reject('eq', '') | list }}"
+  next_page_button: !input next_page_button
+  prev_page_button: !input prev_page_button
+  press_events_in: !input press_events
+  press_events: "{{ press_events_in | map('string') | map('lower') | list }}"
+  is_button: "{{ trigger is defined and trigger.id == 'button' }}"
+  btn_full: "{{ trigger.topic.split('/')[-2] if is_button else '' }}"
+  btn_num: "{{ btn_full.split('-')[0] if is_button else '' }}"
+  cur_page: "{{ btn_full.split('-')[1] if is_button and '-' in btn_full else '' }}"
+  next_btn: "{{ next_page_button | string | trim }}"
+  prev_btn: "{{ prev_page_button | string | trim }}"
+  is_next: "{{ is_button and next_btn | string != '' and (btn_full | string == next_btn | string or ('-' not in (next_btn | string) and btn_num | string == next_btn | string)) }}"
+  is_prev: "{{ is_button and prev_btn | string != '' and (btn_full | string == prev_btn | string or ('-' not in (prev_btn | string) and btn_num | string == prev_btn | string)) }}"
+  evt: >-
+    {% if is_button %}
+      {% set p = trigger.payload_json if trigger.payload_json is defined else none %}
+      {{ (p.event_type if p is mapping and 'event_type' in p else trigger.payload) | string | lower }}
+    {% endif %}
+
 condition:
   - condition: template
     value_template: >-
-      {% set s = light_sensor if light_sensor is string else (light_sensor | first if light_sensor else '') %}
-      {{ trigger.id in ['start', 'display_back']
-         or (trigger.id == 'time' and night_mode == 'time')
-         or (trigger.id == 'lux' and night_mode == 'lux')
-         or (trigger.id == 'sun' and (night_mode == 'sun' or (night_mode == 'lux' and (not s or not is_number(states(s)))))) }}
+      {% if is_button %}
+        {{ device_name | trim != '' and page_list | count > 0 and evt in press_events and (is_next or is_prev) }}
+      {% else %}
+        {% set s = light_sensor if light_sensor is string else (light_sensor | first if light_sensor else '') %}
+        {{ trigger.id in ['start', 'display_back']
+           or (trigger.id == 'time' and night_mode == 'time')
+           or (trigger.id == 'lux' and night_mode == 'lux')
+           or (trigger.id == 'sun' and (night_mode == 'sun' or (night_mode == 'lux' and (not s or not is_number(states(s)))))) }}
+      {% endif %}
 
 action:
-  - variables:
-      sensor: >-
-        {{ (light_sensor if light_sensor is string else (light_sensor | first if light_sensor else '')) }}
-      lux: >-
-        {{ states(sensor) | float(-1) if night_mode == 'lux' and sensor else -1 }}
-      target_brightness: >-
-        {% if lux >= 0 %}
-          {% set lo = [dark_lux | float, 0] | max %}
-          {% set hi = [bright_lux | float, lo + 1] | max %}
-          {% set f = ((lux + 1) | log - (lo + 1) | log) / ((hi + 1) | log - (lo + 1) | log) %}
-          {% set f = [[f, 0] | max, 1] | min %}
-          {{ (night_brightness + f * (day_brightness - night_brightness)) | round(0) | int }}
-        {% else %}
-          {% if night_mode in ['sun', 'lux'] %}
-            {% set is_night = is_state('sun.sun', 'below_horizon') %}
-          {% else %}
-            {% set t = now().strftime('%H:%M:%S') %}
-            {% if night_start > night_end %}
-              {% set is_night = t >= night_start or t < night_end %}
-            {% else %}
-              {% set is_night = night_start <= t < night_end %}
-            {% endif %}
-          {% endif %}
-          {{ night_brightness if is_night else day_brightness }}
-        {% endif %}
   - if:
       - condition: template
-        value_template: "{{ device_name | trim != '' }}"
+        value_template: "{{ is_button }}"
     then:
       - action: mqtt.publish
         data:
-          topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/brightness/set"
-          payload: "{{ target_brightness | int }}"
-          retain: true
-  - repeat:
-      for_each: "{{ displays }}"
-      sequence:
-        - if:
-            - condition: template
-              value_template: >-
-                {% set cur = states(repeat.item) | float(-1) %}
-                {% set tgt = target_brightness | float %}
-                {{ states(repeat.item) != 'unavailable' and cur != tgt
-                   and ((cur - tgt) | abs >= min_step | float
-                        or tgt in [night_brightness | float, day_brightness | float]) }}
-          then:
-            - action: number.set_value
-              target:
-                entity_id: "{{ repeat.item }}"
-              data:
-                value: >-
-                  {{ [[target_brightness | float, state_attr(repeat.item, 'min') | float(0)] | max,
-                      state_attr(repeat.item, 'max') | float(100)] | min }}
+          topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/page/set"
+          payload: >-
+            {% set cur = cur_page | string %}
+            {% set step = 1 if is_next else -1 %}
+            {% if cur in page_list %}
+              {{ page_list[(page_list.index(cur) + step) % (page_list | count)] }}
+            {% else %}
+              {{ page_list[0] }}
+            {% endif %}
+          retain: false
+    else:
+      - variables:
+          sensor: >-
+            {{ (light_sensor if light_sensor is string else (light_sensor | first if light_sensor else '')) }}
+          lux: >-
+            {{ states(sensor) | float(-1) if night_mode == 'lux' and sensor else -1 }}
+          target_brightness: >-
+            {% if lux >= 0 %}
+              {% set lo = [dark_lux | float, 0] | max %}
+              {% set hi = [bright_lux | float, lo + 1] | max %}
+              {% set f = ((lux + 1) | log - (lo + 1) | log) / ((hi + 1) | log - (lo + 1) | log) %}
+              {% set f = [[f, 0] | max, 1] | min %}
+              {{ (night_brightness + f * (day_brightness - night_brightness)) | round(0) | int }}
+            {% else %}
+              {% if night_mode in ['sun', 'lux'] %}
+                {% set is_night = is_state('sun.sun', 'below_horizon') %}
+              {% else %}
+                {% set t = now().strftime('%H:%M:%S') %}
+                {% if night_start > night_end %}
+                  {% set is_night = t >= night_start or t < night_end %}
+                {% else %}
+                  {% set is_night = night_start <= t < night_end %}
+                {% endif %}
+              {% endif %}
+              {{ night_brightness if is_night else day_brightness }}
+            {% endif %}
+      - if:
+          - condition: template
+            value_template: "{{ device_name | trim != '' }}"
+        then:
+          - action: mqtt.publish
+            data:
+              topic: "{{ topic_prefix | trim }}/{{ device_name | trim }}/brightness/set"
+              payload: "{{ target_brightness | int }}"
+              retain: true
+      - repeat:
+          for_each: "{{ displays }}"
+          sequence:
+            - if:
+                - condition: template
+                  value_template: >-
+                    {% set cur = states(repeat.item) | float(-1) %}
+                    {% set tgt = target_brightness | float %}
+                    {{ states(repeat.item) != 'unavailable' and cur != tgt
+                       and ((cur - tgt) | abs >= min_step | float
+                            or tgt in [night_brightness | float, day_brightness | float]) }}
+              then:
+                - action: number.set_value
+                  target:
+                    entity_id: "{{ repeat.item }}"
+                  data:
+                    value: >-
+                      {{ [[target_brightness | float, state_attr(repeat.item, 'min') | float(0)] | max,
+                          state_attr(repeat.item, 'max') | float(100)] | min }}
